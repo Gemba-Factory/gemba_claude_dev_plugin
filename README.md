@@ -1,0 +1,93 @@
+# Gemba Factory Claude Code plugins
+
+The shared skills, agents and conventions Gemba Factory uses with Claude Code, across product and
+engineering work. This repository is a plugin marketplace: each project enables the plugins that
+match its stack.
+
+## Plugins
+
+| Plugin | Skills | Agents |
+|--------|--------|--------|
+| `gemba-core` | `security-baseline`, plus always-on conventions (git, code hygiene, security) | `architect`, `code-reviewer`, `test-runner` |
+| `gemba-product` | `define-feature` (feature definition, user stories, acceptance criteria, tracker artifact) | |
+| `gemba-dotnet` | `backend-conventions`, `api-design`, `database`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev`, `db-architect` |
+| `gemba-nextjs` | `frontend-conventions`, `ui-feedback`, `new-page`, `modernize-ui`, `setup-i18n` | `frontend-dev` |
+| `gemba-flutter` | `flutter-conventions`, `networking`, `testing`, `flavors`, `new-feature` | `flutter-dev` |
+
+Skills are invoked as `/{plugin}:{skill}` and agents addressed as `{plugin}:{agent}`. The three
+stack plugins depend on `gemba-core`.
+
+## Use it in a project
+
+Add this to the project's `.claude/settings.json` and commit it. Teammates are prompted to install
+the marketplace and plugins when they trust the folder.
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "gemba-factory": {
+      "source": {
+        "source": "github",
+        "repo": "Gemba-Factory/gemba_claude_dev_plugin"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "gemba-core@gemba-factory": true,
+    "gemba-product@gemba-factory": true,
+    "gemba-dotnet@gemba-factory": true,
+    "gemba-nextjs@gemba-factory": true,
+    "gemba-flutter@gemba-factory": true
+  }
+}
+```
+
+Keep only the stack plugins the project uses.
+
+To install by hand instead:
+
+```bash
+claude plugin marketplace add Gemba-Factory/gemba_claude_dev_plugin
+claude plugin install gemba-core@gemba-factory
+claude plugin install gemba-product@gemba-factory
+```
+
+The repository is private, so each machine needs git access to it.
+
+## What belongs here
+
+- **Here**: conventions and workflows that hold for every Gemba Factory project on a given stack.
+- **In the project's own `.claude/`**: anything specific to one product, such as domain rules,
+  module knowledge and project agents. Project instructions take precedence over these plugins.
+
+## Repository layout
+
+```
+.claude-plugin/marketplace.json     # the list of plugins
+plugins/
+  {plugin}/
+    .claude-plugin/plugin.json      # name, version, description
+    skills/{skill}/SKILL.md         # skills, invoked as /{plugin}:{skill} or loaded by description
+    agents/{agent}.md               # subagents, addressed as {plugin}:{agent}
+    hooks/hooks.json                # hooks
+    context/                        # text injected at session start (gemba-core)
+```
+
+Plugins cannot ship `.claude/rules/` files or a `CLAUDE.md`. Shared rules are therefore written as
+skills, which load when their description matches the task. The few rules that must always apply
+live in `plugins/gemba-core/context/conventions.md`, injected by a `SessionStart` hook; keep that
+file short, because every session pays for it.
+
+## Contributing
+
+1. Work on a branch and test locally:
+
+   ```bash
+   claude plugin validate .
+   claude --plugin-dir ./plugins/gemba-core
+   ```
+
+2. Bump `version` in the plugin's `plugin.json`. Users stay on the installed version until it
+   changes, so an edit without a bump does not reach them.
+3. Open a pull request. Write skill descriptions carefully: the description is what decides when
+   Claude loads the skill.

@@ -1,0 +1,34 @@
+{
+  "name": "gemba-factory",
+  "description": "Gemba Factory's skills, agents and conventions for product and engineering work",
+  "owner": {
+    "name": "Gemba Factory"
+  },
+  "plugins": [
+    {
+      "name": "gemba-core",
+      "source": "./plugins/gemba-core",
+      "description": "Stack-agnostic conventions (git, code hygiene, security) plus architect, code-reviewer and test-runner agents"
+    },
+    {
+      "name": "gemba-product",
+      "source": "./plugins/gemba-product",
+      "description": "Define a feature or module, write user stories with acceptance criteria, and track them in a Claude artifact"
+    },
+    {
+      "name": "gemba-dotnet",
+      "source": "./plugins/gemba-dotnet",
+      "description": "ASP.NET Core backend conventions (API design, EF Core + PostgreSQL), backend and database agents, and scaffolding skills"
+    },
+    {
+      "name": "gemba-nextjs",
+      "source": "./plugins/gemba-nextjs",
+      "description": "Next.js App Router conventions (BFF, state, theming, i18n, UI feedback), a frontend agent, and page scaffolding, i18n setup and UI modernization skills"
+    },
+    {
+      "name": "gemba-flutter",
+      "source": "./plugins/gemba-flutter",
+      "description": "Flutter conventions (architecture, BLoC, networking, testing, flavors), a Flutter agent, and feature and flavor scaffolding skills"
+    }
+  ]
+}

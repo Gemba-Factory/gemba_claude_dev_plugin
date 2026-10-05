@@ -1,0 +1,9 @@
+{
+  "name": "gemba-dotnet",
+  "version": "0.1.0",
+  "description": "ASP.NET Core backend conventions (API design, EF Core + PostgreSQL), backend and database agents, and scaffolding skills",
+  "author": {
+    "name": "Gemba Factory"
+  },
+  "dependencies": ["gemba-core"]
+}

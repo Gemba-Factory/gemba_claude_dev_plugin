@@ -1,0 +1,8 @@
+{
+  "name": "gemba-product",
+  "version": "0.1.0",
+  "description": "Define a feature or module, write user stories with acceptance criteria, and track them in a Claude artifact",
+  "author": {
+    "name": "Gemba Factory"
+  }
+}
