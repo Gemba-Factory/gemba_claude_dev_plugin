@@ -31,6 +31,12 @@ Project conventions override the skills where they are more specific.
 - Every string is translated in every locale file in the same change.
 - Run the type-check, lint and tests before reporting.
 
+## Implementing one story
+When you are given a story ID (the `gemba-orchestrator` plugin does this), read
+`docs/features/{slug}/plan.md` and that story in `docs/features/{slug}/stories.json`, implement
+only that story and only your layer, and report which acceptance criteria are covered by tests.
+When the prompt asks for a `GEMBA_RESULT` line, end your answer with it exactly as specified.
+
 ## Never
 - Call the backend from the browser, or expose a backend URL through `NEXT_PUBLIC_`.
 - Put tokens in client JavaScript, `localStorage` or a store.

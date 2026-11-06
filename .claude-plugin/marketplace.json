@@ -29,6 +29,11 @@
       "name": "gemba-flutter",
       "source": "./plugins/gemba-flutter",
       "description": "Flutter conventions (architecture, BLoC, networking, testing, flavors), a Flutter agent, and feature and flavor scaffolding skills"
+    },
+    {
+      "name": "gemba-orchestrator",
+      "source": "./plugins/gemba-orchestrator",
+      "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, human gates, and GitHub Issue status"
     }
   ]
 }

@@ -32,6 +32,12 @@ Project conventions override the skills where they are more specific.
   entity or endpoint has a tenant-isolation test.
 - Run `dotnet build` and the affected tests before reporting.
 
+## Implementing one story
+When you are given a story ID (the `gemba-orchestrator` plugin does this), read
+`docs/features/{slug}/plan.md` and that story in `docs/features/{slug}/stories.json`, implement
+only that story and only your layer, and report which acceptance criteria are covered by tests.
+When the prompt asks for a `GEMBA_RESULT` line, end your answer with it exactly as specified.
+
 ## Never
 - Add AutoMapper, Mapster or MediatR.
 - Use `[Authorize(Roles = ...)]`, or take a tenant id from a request body.

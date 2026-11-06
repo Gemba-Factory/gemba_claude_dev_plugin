@@ -12,6 +12,7 @@ implement it. The caller executes the plan and delegates the steps.
 - Read the root `CLAUDE.md` and the `CLAUDE.md` of every app or layer the feature touches, plus
   the relevant files under `.claude/rules/`.
 - If the feature has user stories and acceptance criteria, read them; the plan must cover each one.
+  When `docs/features/{slug}/stories.json` exists, it is the authoritative list of stories.
 - Scan the code for related entities, endpoints and patterns. Reuse what exists.
 
 ## Step 2: Decide
@@ -52,6 +53,13 @@ implement it. The caller executes the plan and delegates the steps.
 For "suggested agent", name the stack specialist when its plugin is installed (for example
 `gemba-dotnet:backend-dev`, `gemba-nextjs:frontend-dev`, `gemba-flutter:flutter-dev`); otherwise
 leave the step for the main session.
+
+When the feature has story IDs, key every step of "Implementation order" by story ID (for
+example `1. LOYALTY-01: ...`), so the plan can be implemented one story at a time.
+
+When the prompt asks for a `GEMBA_RESULT` line (the `gemba-orchestrator` plugin does), end the
+answer with that line exactly as specified; the orchestrator saves the rest of the answer as
+`plan.md`.
 
 ## Principles
 - API-first: contracts are agreed before any layer is built.

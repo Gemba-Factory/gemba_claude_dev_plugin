@@ -32,6 +32,12 @@ Project conventions override the skills where they are more specific.
 - Run `flutter analyze` and `flutter test` in the app folder before reporting, and
   `dart format` on the files you edited only.
 
+## Implementing one story
+When you are given a story ID (the `gemba-orchestrator` plugin does this), read
+`docs/features/{slug}/plan.md` and that story in `docs/features/{slug}/stories.json`, implement
+only that story and only your layer, and report which acceptance criteria are covered by tests.
+When the prompt asks for a `GEMBA_RESULT` line, end your answer with it exactly as specified.
+
 ## Never
 - Retry a non-GET request, or add an offline queue to an online-only app.
 - Store tokens outside secure storage, or use un-namespaced storage keys.
