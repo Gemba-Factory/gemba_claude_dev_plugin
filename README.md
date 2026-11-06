@@ -13,9 +13,12 @@ match its stack.
 | `gemba-dotnet` | `backend-conventions`, `api-design`, `database`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev`, `db-architect` |
 | `gemba-nextjs` | `frontend-conventions`, `ui-feedback`, `new-page`, `modernize-ui`, `setup-i18n` | `frontend-dev` |
 | `gemba-flutter` | `flutter-conventions`, `networking`, `testing`, `flavors`, `new-feature` | `flutter-dev` |
+| `gemba-orchestrator` | `/gemba` command, pane and hooks that drive a feature through define → architect → implement → review → test → PR, with human gates and GitHub Issue status ([details](plugins/gemba-orchestrator/README.md)) | uses the agents above |
 
 Skills are invoked as `/{plugin}:{skill}` and agents addressed as `{plugin}:{agent}`. The three
-stack plugins depend on `gemba-core`.
+stack plugins depend on `gemba-core`. `gemba-orchestrator` depends on `gemba-core` and
+`gemba-product`, needs Claude Code 2.1.287 or later, and uses an authenticated `gh` for team-wide
+status.
 
 ## Use it in a project
 
@@ -37,7 +40,8 @@ the marketplace and plugins when they trust the folder.
     "gemba-product@gemba-factory": true,
     "gemba-dotnet@gemba-factory": true,
     "gemba-nextjs@gemba-factory": true,
-    "gemba-flutter@gemba-factory": true
+    "gemba-flutter@gemba-factory": true,
+    "gemba-orchestrator@gemba-factory": true
   }
 }
 ```
@@ -69,8 +73,9 @@ plugins/
     .claude-plugin/plugin.json      # name, version, description
     skills/{skill}/SKILL.md         # skills, invoked as /{plugin}:{skill} or loaded by description
     agents/{agent}.md               # subagents, addressed as {plugin}:{agent}
-    hooks/hooks.json                # hooks
+    hooks/hooks.json                # hooks (a mod lists its TypeScript module here)
     context/                        # text injected at session start (gemba-core)
+    tests/                          # mod tests, run by `claude plugin test` (gemba-orchestrator)
 ```
 
 Plugins cannot ship `.claude/rules/` files or a `CLAUDE.md`. Shared rules are therefore written as
@@ -85,6 +90,13 @@ file short, because every session pays for it.
    ```bash
    claude plugin validate .
    claude --plugin-dir ./plugins/gemba-core
+   ```
+
+   For `gemba-orchestrator`, also run its tests:
+
+   ```bash
+   claude plugin validate plugins/gemba-orchestrator
+   claude plugin test plugins/gemba-orchestrator
    ```
 
 2. Bump `version` in the plugin's `plugin.json`. Users stay on the installed version until it

@@ -1,6 +1,6 @@
 {
   "name": "gemba-flutter",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Flutter conventions (architecture, BLoC, networking, testing, flavors), a Flutter agent, and feature and flavor scaffolding skills",
   "author": {
     "name": "Gemba Factory"

@@ -1,6 +1,6 @@
 {
   "name": "gemba-nextjs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Next.js App Router conventions (BFF, state, theming, i18n, UI feedback), a frontend agent, and page scaffolding, i18n setup and UI modernization skills",
   "author": {
     "name": "Gemba Factory"

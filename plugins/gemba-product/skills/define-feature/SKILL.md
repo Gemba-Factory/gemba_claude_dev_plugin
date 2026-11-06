@@ -79,10 +79,44 @@ assumed as an open question rather than presenting it as a requirement.
 
 Show the stories and criteria to the user and revise until they agree.
 
-## 5. Publish the tracker
+## 5. Write the feature files, then publish the tracker
 
-Publish one artifact per feature with the Artifact tool, following that tool's own instructions
-for design and capabilities.
+The repository files are the source of truth; the artifact is a read-only view of them. Always
+write the files first, even when the Artifact tool is available.
+
+If the skill was invoked with a feature slug (for example by `/gemba next`), use it. Otherwise
+derive one: lowercase letters, digits and hyphens (`loyalty-coupons`).
+
+1. Write the feature definition from step 2 to `docs/features/{slug}/feature.md`.
+2. Write the stories to `docs/features/{slug}/stories.json`, in exactly this shape:
+
+   ```json
+   {
+     "slug": "loyalty",
+     "title": "Loyalty coupons",
+     "prefix": "LOYALTY",
+     "issue": null,
+     "stories": [
+       {
+         "id": "LOYALTY-01",
+         "title": "Apply a coupon at checkout",
+         "priority": "Must",
+         "dependsOn": [],
+         "layers": ["backend", "mobile"],
+         "acceptance": ["AC1 Given ... When ... Then ...", "AC2 ..."],
+         "status": "todo"
+       }
+     ]
+   }
+   ```
+
+   `layers` lists the layers the story touches, from `backend`, `web` and `mobile`. `status` is
+   one of `todo`, `in-progress`, `in-review`, `done` or `blocked`. Keep `issue` as it is when the
+   file already has one; the `gemba-orchestrator` plugin fills it in.
+
+Then publish one artifact per feature with the Artifact tool, following that tool's own
+instructions for design and capabilities. Say at the top of the artifact that it is a view of
+`docs/features/{slug}/` and that the repository files are authoritative.
 
 The tracker shows:
 
@@ -93,20 +127,24 @@ The tracker shows:
 - open questions;
 - the date of the last update.
 
-All stories start as **To do**. Keep story data separate from the page layout, in the artifact's
-database when that capability is available, so a status can change without rewriting the page.
+All stories start as **To do**. Build the page from `stories.json`, so a status changes in one
+place.
 
 Give the user the link, and offer to add it to the project's `CLAUDE.md` or knowledge base so
 later sessions can find the tracker.
 
-If the Artifact tool is not available in the session, write the same content to
-`docs/features/{feature-slug}.md` in the project instead and tell the user.
+If the Artifact tool is not available in the session, the files from this step are the tracker;
+tell the user where they are.
 
 ## Updating a tracker
 
+- Update `docs/features/{slug}/feature.md` and `stories.json` first, then republish the artifact
+  from them. Never change the artifact alone: it may lag the files, never disagree with them.
 - Find the existing artifact: use the link from the project's docs or the user, otherwise list
   the user's artifacts. Read it before changing it and update it in place; never publish a second
   tracker for the same feature.
+- When the project uses the `gemba-orchestrator` plugin, live status is on the feature's GitHub
+  Issue; point stakeholders there rather than at the artifact.
 - Status changes: update only the stories named, and the last-updated date.
 - New or changed scope: add stories with the next free IDs; never renumber. A story that is
   dropped is marked as removed with the reason, not deleted.

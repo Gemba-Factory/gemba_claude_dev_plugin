@@ -1,0 +1,35 @@
+name: Plugins
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Pinned: the mods API ships with the CLI and may change between releases.
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code@2.1.319
+
+      - name: Validate the marketplace
+        run: claude plugin validate .
+
+      - name: Validate each plugin
+        run: |
+          for plugin in plugins/*/; do
+            claude plugin validate "$plugin"
+          done
+
+      - name: Test gemba-orchestrator
+        run: claude plugin test plugins/gemba-orchestrator
