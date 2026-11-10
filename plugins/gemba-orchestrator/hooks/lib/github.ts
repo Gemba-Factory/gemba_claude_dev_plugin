@@ -8,7 +8,7 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import type { FeatureState, Gate, Stage, StoryStatus, TeamFeature } from '../../types'
+import type { CheckException, FeatureState, Gate, Stage, StoryStatus, TeamFeature } from '../../types'
 import { isRecord } from './feature'
 import { STAGES } from './machine'
 
@@ -30,6 +30,8 @@ export type RemoteState = {
   updatedAt: string
   stories: Record<string, StoryStatus>
   holders: Record<string, string>
+  /** Checks the flow did not see pass, so whoever opens the pull request can say so. */
+  exceptions: CheckException[]
 }
 
 type Gh = { ok: boolean; out: string; err: string }
@@ -98,6 +100,7 @@ export function toRemote(feature: FeatureState, assignee: string | null, host: s
     holders: Object.fromEntries(
       feature.stories.filter(s => s.holder !== null).map(s => [s.id, s.holder as string]),
     ),
+    exceptions: feature.exceptions,
   }
 }
 
@@ -154,10 +157,27 @@ export function parseStateBlock(body: string): RemoteState | null {
       updatedAt: raw.updatedAt,
       stories: recordOf(raw.stories, v => STATUSES.includes(v as StoryStatus)) as Record<string, StoryStatus>,
       holders: recordOf(raw.holders, v => typeof v === 'string' && v.length <= 64) as Record<string, string>,
+      exceptions: Array.isArray(raw.exceptions) ? raw.exceptions.flatMap(exceptionOf) : [],
     }
   } catch {
     return null
   }
+}
+
+function exceptionOf(raw: unknown): CheckException[] {
+  if (!isRecord(raw) || typeof raw.storyId !== 'string' || typeof raw.at !== 'string') return []
+  if (!STAGES.includes(raw.stage as Stage) || (raw.kind !== 'override' && raw.kind !== 'manual')) return []
+  const by = typeof raw.by === 'string' ? raw.by.slice(0, 64) : null
+
+  return [{ storyId: raw.storyId, stage: raw.stage as Stage, kind: raw.kind, note: cell(typeof raw.note === 'string' ? raw.note : ''), by, at: raw.at }]
+}
+
+/** An exception is never dropped by a sync: the two lists are joined, for stories this repo knows. */
+function mergeExceptions(local: readonly CheckException[], remote: readonly CheckException[], ids: ReadonlySet<string>): CheckException[] {
+  const key = (x: CheckException) => `${x.storyId}|${x.stage}|${x.kind}|${x.at}`
+  const seen = new Set(local.map(key))
+
+  return [...local, ...remote.filter(x => ids.has(x.storyId) && !seen.has(key(x)))]
 }
 
 function optionalString(value: unknown): string | null {
@@ -192,6 +212,7 @@ export function applyRemote(local: FeatureState, remote: RemoteState): FeatureSt
     currentStory: remote.currentStory !== null && ids.has(remote.currentStory) ? remote.currentStory : null,
     branch: local.branch ?? remote.branch,
     stories,
+    exceptions: mergeExceptions(local.exceptions, remote.exceptions, ids),
     status: 'idle',
     running: null,
     failure: null,

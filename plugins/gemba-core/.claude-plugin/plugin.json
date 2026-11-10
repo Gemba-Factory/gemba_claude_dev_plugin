@@ -1,7 +1,7 @@
 {
   "name": "gemba-core",
-  "version": "0.2.0",
-  "description": "Stack-agnostic conventions (git, code hygiene, security) plus architect, code-reviewer and test-runner agents",
+  "version": "0.3.0",
+  "description": "Stack-agnostic conventions (git, code hygiene, security, the API wire contract), the implement-story workflow, and architect, code-reviewer and test-runner agents",
   "author": {
     "name": "Gemba Factory"
   }

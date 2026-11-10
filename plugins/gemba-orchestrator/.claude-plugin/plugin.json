@@ -1,6 +1,6 @@
 {
   "name": "gemba-orchestrator",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, human gates, and GitHub Issue status",
   "author": {
     "name": "Gemba Factory"
@@ -31,6 +31,13 @@
       "title": "Stage timeout (minutes)",
       "description": "A stage whose agent has not answered after this long is marked failed, so /gemba next --retry can rerun it.",
       "default": 120
+    },
+    "implementMode": {
+      "type": "string",
+      "title": "Who implements a story",
+      "description": "agents: one subagent per layer, each in a fresh context. main: this conversation implements the story with the stack skills; review and test stay subagents.",
+      "options": ["agents", "main"],
+      "default": "agents"
     },
     "featuresDir": {
       "type": "string",

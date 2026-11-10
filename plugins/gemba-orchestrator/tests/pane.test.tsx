@@ -24,15 +24,18 @@ test('the pane shows the stage, the gate and the stories, and approves the gate,
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await ui.find({ type: 'Text', text: /⏸ definition/ }))?.text).toContain('[define ⏸ definition]')
-    expect(await ui.find({ type: 'Text', text: /DEMO-02/ })).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /⏸ define/ }))?.text).toContain('⏸ define')
+    expect((await ui.find({ type: 'Text', text: /approval is needed/ }))?.text).toContain('definition')
+    expect((await ui.find({ type: 'Text', text: /DEMO-02/ }))?.text).toContain('See coupon history')
+    expect((await ui.find({ type: 'Text', text: /\/2 done/ }))?.text).toContain('0/2 done')
     expect(await ui.find({ key: 'approve' })).toBeDefined()
     await ui.unmount()
   }
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'approve' })
-  expect((await ui.find({ type: 'Text', text: /\[architect\]/ }))?.text).toContain('[architect]')
+  expect((await ui.find({ type: 'Text', text: /✓ define/ }))?.text).toContain('✓ define')
+  expect((await ui.find({ type: 'Text', text: /Ready: architect/ }))?.text).toContain('▶ Ready: architect')
   expect(await ui.find({ key: 'next' })).toBeDefined()
   await ui.unmount()
 })

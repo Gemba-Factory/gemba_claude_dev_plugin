@@ -33,3 +33,7 @@ is large (`dotnet test --filter`, a test path, `--grep`), then run the full suit
 
 Report results exactly as they are. Never describe a suite as passing when it was skipped, could
 not start, or was only partly run.
+
+When the prompt asks for a `GEMBA_RESULT` line (the `gemba-orchestrator` plugin does), end the
+answer with it exactly as specified. When the failures sit in some layers only, name those
+layers in it, so the others are not redone.

@@ -59,8 +59,8 @@ Next.js only picks up the request interceptor (`proxy.ts` on Next.js 16 and late
 - `useMutation` for writes, invalidating the affected keys on success.
 - Set stale time per domain according to how fast the data changes.
 - One Zustand store per domain, kept small.
-- Types for API responses mirror the backend contract (envelope, paged result); see
-  `gemba-dotnet:api-design` when that plugin is installed.
+- Types for API responses mirror the backend contract (envelope, paged result, error codes,
+  enums by name), which is defined once in `gemba-core:api-design`.
 
 ## Components
 - Function components only; one component per file, apart from small related helpers.

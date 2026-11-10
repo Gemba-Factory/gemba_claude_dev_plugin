@@ -8,9 +8,9 @@ match its stack.
 
 | Plugin | Skills | Agents |
 |--------|--------|--------|
-| `gemba-core` | `security-baseline`, plus always-on conventions (git, code hygiene, security) | `architect`, `code-reviewer`, `test-runner` |
+| `gemba-core` | `security-baseline`, `api-design` (the wire contract every stack shares), `implement-story`, plus always-on conventions (git, code hygiene, security) | `architect`, `code-reviewer`, `test-runner` |
 | `gemba-product` | `define-feature` (feature definition, user stories, acceptance criteria, tracker artifact) | |
-| `gemba-dotnet` | `backend-conventions`, `api-design`, `database`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev`, `db-architect` |
+| `gemba-dotnet` | `backend-conventions`, `database`, `design-schema`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev` |
 | `gemba-nextjs` | `frontend-conventions`, `ui-feedback`, `new-page`, `modernize-ui`, `setup-i18n` | `frontend-dev` |
 | `gemba-flutter` | `flutter-conventions`, `networking`, `testing`, `flavors`, `new-feature` | `flutter-dev` |
 | `gemba-orchestrator` | `/gemba` command, pane and hooks that drive a feature through define → architect → implement → review → test → PR, with human gates and GitHub Issue status ([details](plugins/gemba-orchestrator/README.md)) | uses the agents above |
@@ -76,7 +76,24 @@ plugins/
     hooks/hooks.json                # hooks (a mod lists its TypeScript module here)
     context/                        # text injected at session start (gemba-core)
     tests/                          # mod tests, run by `claude plugin test` (gemba-orchestrator)
+    evals/{case}/                   # eval cases: prompt.md and graders/, run by `claude plugin eval`
 ```
+
+## Skills first, subagents where they earn it
+
+A rule or a procedure is a skill, so the main conversation and every agent read the same text.
+An agent file holds only what is particular to running in a separate context: its tools, its
+model and a few lines of role. Do not restate a skill's rules in an agent.
+
+A subagent is worth its cold start when its context should be separate on purpose:
+
+- `code-reviewer` and `test-runner` judge code they did not write, and their output is thrown
+  away after the verdict. They are limited to read-only tools plus Bash; "do not modify files" is
+  an instruction to them, not something the tools enforce.
+- `architect` reads widely and returns one gated file.
+- The three stack agents exist for parallel or isolated implementation. The orchestrator can
+  also implement a story in the main conversation (`implementMode`), which keeps the plan, the
+  earlier layers and the user's corrections in one context.
 
 Plugins cannot ship `.claude/rules/` files or a `CLAUDE.md`. Shared rules are therefore written as
 skills, which load when their description matches the task. The few rules that must always apply
@@ -98,6 +115,18 @@ file short, because every session pays for it.
    claude plugin validate plugins/gemba-orchestrator
    claude plugin test plugins/gemba-orchestrator
    ```
+
+   When you change a skill or an agent, run that plugin's evals before and after. They cost
+   model calls, so they are not part of CI:
+
+   ```bash
+   claude plugin eval plugins/gemba-dotnet --runs 3
+   claude plugin eval plugins/gemba-dotnet --case "entity-*" --runs 1   # one case while iterating
+   ```
+
+   Each case runs with and without the plugin and reports the difference. Read the cases whose
+   verdict flipped, not only the average. Add a case whenever a review catches something a
+   skill should have prevented.
 
 2. Bump `version` in the plugin's `plugin.json`. Users stay on the installed version until it
    changes, so an edit without a bump does not reach them.

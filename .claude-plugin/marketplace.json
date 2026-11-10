@@ -8,7 +8,7 @@
     {
       "name": "gemba-core",
       "source": "./plugins/gemba-core",
-      "description": "Stack-agnostic conventions (git, code hygiene, security) plus architect, code-reviewer and test-runner agents"
+      "description": "Stack-agnostic conventions (git, code hygiene, security, the API wire contract), the implement-story workflow, and architect, code-reviewer and test-runner agents"
     },
     {
       "name": "gemba-product",
@@ -18,7 +18,7 @@
     {
       "name": "gemba-dotnet",
       "source": "./plugins/gemba-dotnet",
-      "description": "ASP.NET Core backend conventions (API design, EF Core + PostgreSQL), backend and database agents, and scaffolding skills"
+      "description": "ASP.NET Core backend conventions (EF Core + PostgreSQL), a backend agent, and schema design, scaffolding and audit skills"
     },
     {
       "name": "gemba-nextjs",

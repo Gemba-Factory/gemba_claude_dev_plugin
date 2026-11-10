@@ -27,6 +27,8 @@ export type WorldOptions = {
   branch?: string
   sessionId?: string
   store?: Record<string, unknown>
+  /** Agent types the engine refuses to start, as when their plugin is not installed. */
+  denyAgents?: string[]
 }
 
 export function world(on: On, options: WorldOptions = {}): World {
@@ -36,7 +38,7 @@ export function world(on: On, options: WorldOptions = {}): World {
   session(on, options.sessionId ?? 'session-1')
   filesystem(on, w)
   processes(on, w, options)
-  agents(on, w)
+  agents(on, w, options)
 
   return w
 }
@@ -102,11 +104,13 @@ function git(argv: readonly string[], options: WorldOptions): Run {
   return { exitCode: 1, stderr: `unexpected git ${argv.join(' ')}` }
 }
 
-function agents(on: On, w: World): void {
+function agents(on: On, w: World, options: WorldOptions): void {
   // In the kit a plugin's spawn arrives shaped as the Agent tool's call (subagent_type).
   on('agent.spawn', (_, e) => {
     const raw = e as unknown as { subagentType?: string; subagent_type?: string; prompt: string }
-    w.spawns.push({ subagentType: raw.subagentType ?? raw.subagent_type ?? '', prompt: raw.prompt })
+    const subagentType = raw.subagentType ?? raw.subagent_type ?? ''
+    if (options.denyAgents?.includes(subagentType)) return { deny: `unknown agent type ${subagentType}` }
+    w.spawns.push({ subagentType, prompt: raw.prompt })
 
     return { model: 'sonnet', agentId: `agent-${w.spawns.length}` }
   })

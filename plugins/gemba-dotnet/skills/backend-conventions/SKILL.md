@@ -56,7 +56,8 @@ integrations). Domain and Application never reference Infrastructure.
 - `[Authorize(Policy = ...)]` on every action, built from permission constants. Never
   `[Authorize(Roles = "...")]`. Anonymous endpoints are a deliberate, reviewed list.
 - Responses use the project's response envelope and paged result; see the
-  `gemba-dotnet:api-design` skill.
+  `gemba-core:api-design` skill.
+- Never return an entity from the API: map it to a DTO.
 - XML doc comments and `[ProducesResponseType]` on every action.
 
 ## Errors

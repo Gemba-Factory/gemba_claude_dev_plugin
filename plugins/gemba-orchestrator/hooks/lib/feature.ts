@@ -28,6 +28,9 @@ export const paths = (dir: string) => ({
   plan: `${dir}/plan.md`,
   report: (kind: 'reviews' | 'tests', storyId: string, attempt: number) =>
     `${dir}/${kind}/${storyId}-${attempt + 1}.md`,
+  /** `who` is the layer an agent implemented, or `main` when the main conversation did the work. */
+  implementReport: (storyId: string, who: string, attempt: number) =>
+    `${dir}/implement/${storyId}-${who}-${attempt + 1}.md`,
 })
 
 /** Parses and validates stories.json; throws an Error naming the first problem. */
@@ -67,7 +70,8 @@ function parseStory(one: unknown, at: number): Story {
     title: typeof one.title === 'string' ? one.title : id,
     priority: typeof one.priority === 'string' ? one.priority : 'Must',
     dependsOn: stringList(one.dependsOn),
-    layers: layers.length > 0 ? layers : ['backend'],
+    // No layer is not a backend story: the main conversation works out where it belongs.
+    layers,
     acceptance: stringList(one.acceptance),
     status,
     holder: typeof one.holder === 'string' ? one.holder : null,

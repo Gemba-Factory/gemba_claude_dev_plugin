@@ -40,7 +40,8 @@ export async function startFeature($: EngineInterface, ctx: Ctx, slug: string): 
 async function loadOrCreate($: EngineInterface, slug: string, root: string, dir: string): Promise<FeatureState> {
   const fresh = newFeature(slug, root, dir, await nowIso($))
   const stored = await $.store.get(storeKey(fresh))
-  if (isFeature(stored)) return { ...stored, root, dir }
+  // Over a fresh state, so a feature stored by an earlier version gets the fields added since.
+  if (isFeature(stored)) return { ...fresh, ...stored, root, dir }
   const parsed = await readStoriesIfDefined($, dir).catch(() => null)
   if (parsed === null) {
     if (!(await $.fs.exists(paths(dir).feature))) await $.fs.write(paths(dir).feature, featureStub(slug))

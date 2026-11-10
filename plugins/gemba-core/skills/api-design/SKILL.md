@@ -1,6 +1,6 @@
 ---
 name: api-design
-description: Gemba Factory REST API contract conventions - response envelope, error codes, pagination, routes, tenant resolution and enum serialisation. Load before designing, adding or changing API endpoints, controllers or DTOs, and before writing a client (web or mobile) against a Gemba Factory API.
+description: Gemba Factory REST API contract conventions - response envelope, error codes, pagination, routes, tenant resolution and enum serialisation. Load before designing, adding or changing API endpoints, controllers or DTOs, and before writing or changing a web or mobile client, its models or its types against a Gemba Factory API. This is the one definition of the wire contract for every stack.
 ---
 
 # API design
@@ -45,8 +45,8 @@ yours"), 409 conflict.
 - Endpoints never accept a tenant id in the request body.
 
 ## Enums on the wire
-Enums serialise as their C# **member names** (`"Cash"`, `"Delivery"`), never numbers and never
-SCREAMING_SNAKE. Every client binds by name.
+Enums serialise as their **member names** as declared on the backend (`"Cash"`, `"Delivery"`),
+never numbers and never SCREAMING_SNAKE. Every client binds by name.
 
 ## Compatibility
 Adding a field is safe. Removing or renaming a field, changing a type, or changing an error

@@ -75,6 +75,8 @@ Guard builders with `buildWhen`.
 - Use the project's standard feedback component (toast or banner) consistently; check the app's
   `CLAUDE.md` before introducing a SnackBar.
 - Enums own their wire value; never hand-write a status or payment string at a call site.
+- A tenant id or a brand asset appears only in the flavor entry points and flavor assets, never
+  in feature code.
 - Use `clock.now()` (package `clock`) wherever elapsed time or "today" matters, so tests can pin
   the time.
 - Never `print` or `debugPrint` in production code; use the project's logging.

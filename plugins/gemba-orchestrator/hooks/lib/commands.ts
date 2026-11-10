@@ -43,7 +43,7 @@ export async function runCommand($: EngineInterface, ctx: Ctx, args: string): Pr
     case 'reject':
       return (await apply($, ctx, { type: 'reject', reason: tail })).text
     case 'done':
-      return (await apply($, ctx, { type: 'stageDone', result: { ok: true, summary: tail || 'marked done by hand' } })).text
+      return (await apply($, ctx, { type: 'stageDone', manual: true, result: { ok: true, summary: tail || 'marked done by hand' } })).text
     case 'fail':
       return (await apply($, ctx, { type: 'stageFailed', reason: tail || 'marked failed by hand' })).text
     case 'story':
@@ -66,7 +66,7 @@ async function approve($: EngineInterface, ctx: Ctx, tail: string): Promise<stri
   const note = override ? tail.replace(/^--override\s*/, '') : tail
   const text = override ? `Accepted despite failing checks${note ? `: ${note}` : ''}` : note ? `Approval note: ${note}` : null
 
-  return (await apply($, ctx, { type: 'approve', override }, text)).text
+  return (await apply($, ctx, { type: 'approve', override, note }, text)).text
 }
 
 async function status($: EngineInterface, ctx: Ctx): Promise<string> {
@@ -82,6 +82,7 @@ async function status($: EngineInterface, ctx: Ctx): Promise<string> {
     `Branch: ${feature.branch ?? '-'}${feature.issue === null ? '' : ` · Issue #${feature.issue}`}`,
     ...feature.stories.map(s => `  ${s.id} ${s.status.padEnd(11)} ${s.title}${s.holder ? ` (${s.holder})` : ''}`),
     ...(feature.lastVerdict ? [`Last: ${feature.lastVerdict.stage} ${feature.lastVerdict.ok ? 'ok' : 'failed'}: ${feature.lastVerdict.summary}`] : []),
+    ...feature.exceptions.map(x => `Not verified: ${x.storyId} ${x.kind === 'override' ? `accepted with a failed ${x.stage}` : `${x.stage} marked done by hand`}`),
     ...(notice ? [`Note: ${notice}`] : []),
     ...peerLines(peers, now),
   ].join('\n')

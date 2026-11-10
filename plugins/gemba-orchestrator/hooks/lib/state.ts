@@ -15,7 +15,7 @@ export const PANE = 'gemba'
 const featureAtom = atom(
   { plugin: 'gemba-orchestrator', key: 'feature' } as const,
   null as FeatureState | null,
-  { shape: 'feature-2' },
+  { shape: 'feature-3' },
 )
 
 const sessionsAtom = atom(
@@ -38,6 +38,8 @@ export type Settings = {
   syncMinutes: number
   stageTimeoutMinutes: number
   featuresDir: string
+  /** Who implements a story: one subagent per layer, or the main conversation with the stack skills. */
+  implementMode: 'agents' | 'main'
 }
 
 const DEFAULT_FEATURES_DIR = 'docs/features'
@@ -49,6 +51,7 @@ export function settingsFrom(options: Readonly<Record<string, unknown>>): Settin
     syncMinutes: atLeast(options.syncMinutes, 1, 2),
     stageTimeoutMinutes: atLeast(options.stageTimeoutMinutes, 5, 120),
     featuresDir: safeFeaturesDir(options.featuresDir),
+    implementMode: options.implementMode === 'main' ? 'main' : 'agents',
   }
 }
 

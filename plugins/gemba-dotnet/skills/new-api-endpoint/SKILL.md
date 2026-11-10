@@ -6,7 +6,7 @@ argument-hint: "[Controller/Action] (e.g. Orders/GetAll, Menu/CreateProduct)"
 
 # Create API endpoint: $ARGUMENTS
 
-Follow the `gemba-dotnet:backend-conventions` and `gemba-dotnet:api-design` skills. Before
+Follow the `gemba-dotnet:backend-conventions` and `gemba-core:api-design` skills. Before
 writing, read the project's `CLAUDE.md` and one existing controller with its service, and copy
 their shape: the type names below (`ApiResponse`, `PagedRequest`, `Permissions`) are the usual
 ones, not guaranteed.

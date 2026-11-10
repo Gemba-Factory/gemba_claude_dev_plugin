@@ -110,7 +110,9 @@ derive one: lowercase letters, digits and hyphens (`loyalty-coupons`).
    }
    ```
 
-   `layers` lists the layers the story touches, from `backend`, `web` and `mobile`. `status` is
+   `layers` lists the layers the story touches, from `backend`, `web` and `mobile`, in the order
+   they should be built. Leave it empty for a story that fits none of them (infrastructure,
+   documentation); the orchestrator then implements it in the main conversation. `status` is
    one of `todo`, `in-progress`, `in-review`, `done` or `blocked`. Keep `issue` as it is when the
    file already has one; the `gemba-orchestrator` plugin fills it in.
 

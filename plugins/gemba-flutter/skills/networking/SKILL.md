@@ -1,6 +1,6 @@
 ---
 name: networking
-description: Gemba Factory rules for Flutter networking and local storage - the shared API client, retries and idempotency keys, parsing the response envelope, wire contracts, token and box storage, reachability and offline behaviour. Load before writing or changing API services, models with fromJson/toJson, API path constants, token handling or offline queues in a Flutter app.
+description: Gemba Factory rules for Flutter networking and local storage - the shared API client, why POST, PUT and PATCH are never retried automatically, idempotency keys, parsing the response envelope, wire contracts, token and box storage, reachability and offline behaviour. Load before writing or changing any Flutter or Dart code that calls the backend or handles its failures - API services, retry, timeout or reliability handling, models with fromJson/toJson, API path constants, token handling or offline queues.
 ---
 
 # Flutter networking and storage
@@ -25,11 +25,10 @@ service, and for whether the app is offline-capable.
   path against the backend, not against an older app.
 
 ## Wire contract
-- Parse the envelope: read `data`, surface `error.code`, log `traceId` on failure. Validation
-  errors are 400 with `details`.
-- Enums travel as the backend's member names (`Cash`, `Delivery`); map them through the enum's
-  own wire value.
-- Paging is `page`, `pageSize`, `hasNext`.
+The envelope, paging, error codes and enum format are defined once, in `gemba-core:api-design`.
+Load it before writing a model or a service. On the Flutter side:
+- Parse the envelope: read `data`, surface `error.code`, log `traceId` on failure.
+- Map enums through the enum's own wire value; never hand-write the string.
 - Coerce loosely typed values (settings delivered as strings) rather than casting.
 - Pin each wire shape with a test that asserts the exact keys sent, written as the backend
   expects them. A test that round-trips through our own model hides contract drift.

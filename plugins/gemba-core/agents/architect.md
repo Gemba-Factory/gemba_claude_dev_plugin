@@ -52,7 +52,8 @@ implement it. The caller executes the plan and delegates the steps.
 
 For "suggested agent", name the stack specialist when its plugin is installed (for example
 `gemba-dotnet:backend-dev`, `gemba-nextjs:frontend-dev`, `gemba-flutter:flutter-dev`); otherwise
-leave the step for the main session.
+leave the step for the main session. For a schema change on a table that already holds data,
+point the step at the `gemba-dotnet:design-schema` skill.
 
 When the feature has story IDs, key every step of "Implementation order" by story ID (for
 example `1. LOYALTY-01: ...`), so the plan can be implemented one story at a time.

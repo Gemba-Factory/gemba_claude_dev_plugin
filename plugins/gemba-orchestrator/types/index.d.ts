@@ -35,6 +35,18 @@ export type Running = {
   startedAt: string
   /** Define only: a hash of stories.json when the stage started; the gate opens once it changes. */
   baseline: string | null
+  /** Implement only: the main conversation does the work, and its answer carries the verdict. */
+  inMain: boolean
+}
+
+/** A check the flow did not see pass: a story accepted after failing, or a stage marked done by hand. */
+export type CheckException = {
+  storyId: string
+  stage: Stage
+  kind: 'override' | 'manual'
+  note: string
+  by: string | null
+  at: string
 }
 
 /** Why the story gate is open: the checks passed, or they failed after every retry. */
@@ -68,6 +80,12 @@ export type FeatureState = {
   stories: Story[]
   lastVerdict: Verdict | null
   rejectReason: string | null
+  /** The saved report of the review or test that sent the story back to implement. */
+  failedReport: string | null
+  /** The layers a failed check asked to redo; null redoes every layer of the story. */
+  redoLayers: Layer[] | null
+  /** Every check the flow did not see pass; listed in the pull request. */
+  exceptions: CheckException[]
   failure: string | null
   running: Running | null
   updatedAt: string
