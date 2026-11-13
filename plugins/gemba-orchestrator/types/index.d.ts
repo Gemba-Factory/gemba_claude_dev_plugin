@@ -74,6 +74,18 @@ export type CheckException = {
  */
 export type GateReason = 'passed' | 'failed'
 
+/**
+ * The review or test that failed and sent the story back to implement: what the retry is
+ * measured against, so that a retry is no larger than what it changed.
+ */
+export type FailedCheck = {
+  stage: 'review' | 'test'
+  /** A fingerprint of the working tree when the check ended; null when none could be taken. */
+  tree: string | null
+  /** True once the retry's implementers are done and left the tree as the check saw it. */
+  unchanged: boolean
+}
+
 export type Verdict = {
   stage: Stage
   ok: boolean
@@ -107,6 +119,8 @@ export type FeatureState = {
   failedReport: string | null
   /** The layers a failed check asked to redo; null redoes every layer of the story. */
   redoLayers: Layer[] | null
+  /** The check that sent the story back; null on a first attempt and after a reject. */
+  failedCheck: FailedCheck | null
   /** Every check the flow did not see pass; listed in the pull request. */
   exceptions: CheckException[]
   failure: string | null

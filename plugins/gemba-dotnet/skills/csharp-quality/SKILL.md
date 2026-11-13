@@ -20,8 +20,10 @@ they are more specific.
   build warnings, and code-style rules (`IDExxxx`) do not run on a command-line build unless the
   project sets `EnforceCodeStyleInBuild`. Check the `.csproj` and `Directory.Build.props` for
   `AnalysisMode`, `AnalysisLevel` and `TreatWarningsAsErrors` before assuming a rule is enforced.
-- When the repository has an `.editorconfig`, run
-  `dotnet format --verify-no-changes --include <the files you changed>`.
+- When the repository has an `.editorconfig`, run `dotnet format --include <the files you
+  changed>` on the files you wrote: it applies the spacing, import order and line endings the
+  file asks for. A reviewer or a test stage, who change no file, run it with
+  `--verify-no-changes`.
 - Everything below is therefore checked by reading, unless the project's analyzer settings say
   otherwise. Analyzer rule ids are given where one exists, so a project can turn it on.
 

@@ -21,6 +21,10 @@ export type World = {
   logs: string[]
   /** Where an agent's loop stands, by agent id; one not named here has `completed`. */
   agentStatus: Map<string, string>
+  /** What `git status --porcelain -z` lists outside the feature folder: each implementer started adds a file to it. */
+  tree: string
+  /** Implementers that start while this is set change no file, as one that finds nothing of its own to fix. */
+  isIdle: boolean
   clock: ReturnType<typeof mock.clock>
 }
 
@@ -35,7 +39,7 @@ export type WorldOptions = {
 }
 
 export function world(on: On, options: WorldOptions = {}): World {
-  const w: World = { files: new Map(), runs: [], spawns: [], prompts: [], sent: [], logs: [], agentStatus: new Map(), clock: mock.clock(on, { now: NOW }) }
+  const w: World = { files: new Map(), runs: [], spawns: [], prompts: [], sent: [], logs: [], agentStatus: new Map(), tree: '', isIdle: false, clock: mock.clock(on, { now: NOW }) }
   mock.store(on, options.store)
   engine(on)
   session(on, options.sessionId ?? 'session-1')
@@ -92,13 +96,16 @@ function processes(on: On, w: World, options: WorldOptions): void {
   on('process.run', (_, e) => {
     const argv = [...e.argv]
     w.runs.push(argv)
-    const run = argv[0] === 'gh' ? (options.gh?.(argv.slice(1), e.init?.stdin) ?? { exitCode: 1, stderr: 'not logged in' }) : git(argv.slice(1), options)
+    const run = argv[0] === 'gh' ? (options.gh?.(argv.slice(1), e.init?.stdin) ?? { exitCode: 1, stderr: 'not logged in' }) : git(argv.slice(1), options, w, e.init?.stdin)
 
     return { value: { exitCode: run.exitCode ?? 0, stdout: run.stdout ?? '', stderr: run.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 }
 
-function git(argv: readonly string[], options: WorldOptions): Run {
+function git(argv: readonly string[], options: WorldOptions, w: World, stdin: string | undefined): Run {
+  // The fingerprint of the tree: what status lists, then a hash of each file and of the listing.
+  if (argv[0] === 'status' && argv.includes('-z')) return { stdout: w.tree }
+  if (argv[0] === 'hash-object') return { stdout: argv.includes('--stdin') ? `sha-${stdin ?? ''}` : (stdin ?? '') }
   if (argv[0] === 'rev-parse') return { stdout: options.branch ?? 'feature/demo-loyalty\n' }
   if (argv[0] === 'symbolic-ref') return { stdout: 'origin/main\n' }
   if (argv[0] === 'status') return { stdout: '' }
@@ -114,6 +121,8 @@ function agents(on: On, w: World, options: WorldOptions): void {
     const subagentType = raw.subagentType ?? raw.subagent_type ?? ''
     if (options.denyAgents?.includes(subagentType)) return { deny: `unknown agent type ${subagentType}` }
     w.spawns.push({ subagentType, prompt: raw.prompt })
+    const isImplementer = subagentType.endsWith('-dev')
+    if (isImplementer && !w.isIdle) w.tree += `?? src/change-${w.spawns.length}.txt\0`
 
     return { model: 'sonnet', agentId: `agent-${w.spawns.length}` }
   })

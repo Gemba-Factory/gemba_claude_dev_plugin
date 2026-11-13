@@ -14,6 +14,7 @@ import { WHOLE_FEATURE, activeLayers, allDone, findStory, panelOf, waitingReason
 import * as prompts from './prompts'
 import { onPanelTurn, startPanel } from './review'
 import { PLUGIN, getFeature, patchFeature, setNotice } from './state'
+import { treeFingerprint } from './tree'
 
 type AgentJob = { subagentType: string; prompt: string; description: string }
 
@@ -258,7 +259,19 @@ export async function settle($: EngineInterface, ctx: Ctx, feature: FeatureState
 
     return
   }
-  announce($, await apply($, ctx, { type: 'stageDone', token, result }, await issueNote($, feature, result.ok)))
+  const tree = await measuredTree($, feature, result.ok)
+  announce($, await apply($, ctx, { type: 'stageDone', token, result, tree }, await issueNote($, feature, result.ok)))
+}
+
+/**
+ * The working tree's fingerprint at the two moments that are compared: when a review or a test
+ * fails, and when the implementers of the retry that follows are done. Null at any other moment.
+ */
+async function measuredTree($: EngineInterface, feature: FeatureState, ok: boolean): Promise<string | null> {
+  const isFailedCheck = (feature.stage === 'review' || feature.stage === 'test') && !ok
+  const isRetryDone = feature.stage === 'implement' && ok && feature.failedCheck !== null && feature.failedCheck.tree !== null
+
+  return isFailedCheck || isRetryDone ? treeFingerprint($, feature) : null
 }
 
 /** An answer with no readable verdict: the first one starts the second ask, the next one ends the wait. */
@@ -327,7 +340,7 @@ async function settleUnread($: EngineInterface, ctx: Ctx, feature: FeatureState)
     return
   }
   const result = { ok: true, summary: 'No verdict line was returned; the report is saved and the review that follows checks the work.' }
-  announce($, await apply($, ctx, { type: 'stageDone', token, result }))
+  announce($, await apply($, ctx, { type: 'stageDone', token, result, tree: await measuredTree($, feature, true) }))
 }
 
 export function wasAsked(running: FeatureState['running']): running is NonNullable<FeatureState['running']> & { askedAt: string } {

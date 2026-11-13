@@ -19,7 +19,8 @@ the pull request.
 - Claude Code 2.1.287 or later (the mods API). Developed and tested on 2.1.319.
 - Dynamic workflows, for the final review. They are on for every paid plan; on Pro, switch them
   on in `/config`. Where an organization disables them, set `finalReview` to off.
-- `gemba-core` 0.4.0 or later (it ships the final review's workflow) and `gemba-product`, plus
+- `gemba-core` 0.5.0 or later (it ships the final review's workflow, and a test runner that
+  keeps to the scope it is given) and `gemba-product`, plus
   the stack plugins your project uses (`gemba-dotnet`, `gemba-nextjs`, `gemba-flutter`).
 - The GitHub CLI, signed in (`gh auth login`), for team-wide status. Without it the flow still
   works locally.
@@ -71,7 +72,8 @@ Every command answers in text, so the flow also works where no pane is drawn (cl
   retry is pointed at the saved report with every finding, and redoes only the layers the verdict
   names (all of them when it names none). After that the flow stops at the story gate: the one
   gate there is. `/gemba approve --override` accepts the story as it is, `/gemba reject <reason>`
-  sends it back to implement.
+  sends it back to implement. What a check runs, and what a retry runs again, is kept in
+  proportion to the change: see the next section.
 - With `implementMode` set to `main`, the story is implemented in the main conversation with the
   `gemba-core:implement-story` skill and the stack skills, in one run for all its layers. The
   stage ends with the answer that carries the `GEMBA_RESULT` line; turns before it are ordinary
@@ -90,6 +92,32 @@ Every command answers in text, so the flow also works where no pane is drawn (cl
   `gh pr create`. The description lists the stories that passed review and test, and separately
   every story accepted with `--override` or with a stage marked done by hand.
 - A stage whose agent has not answered within `stageTimeoutMinutes` is marked failed.
+
+### Checks in proportion to the change
+
+On a feature of many stories, most of the time goes to waiting for test suites. So a story's
+checks cover the story, and a retry runs again only what it changed.
+
+- An implementer builds, applies the formatter to the files it changed, and runs the tests it
+  added or changed and the ones that exercise the code it changed. It does not run the whole
+  suite, even where the project's `CLAUDE.md` lists it as part of done.
+- The test stage of a story runs that story's tests, and the static checks on its files. The
+  implement reports name both: nothing is committed between two stories, so `git diff` shows
+  the whole feature so far.
+- The test stage of the feature's last story runs every suite of the layers the feature touches
+  in full, once. A story that breaks a test of an earlier one is therefore found there, at the
+  end of the feature, and not at the story that broke it. That is the price of not waiting for
+  the whole suite at each story.
+- An acceptance criterion that the plan or the story's notes hand to a later story is reported
+  as deferred. It does not fail the story it is written under.
+- After a failed test, the test of the retry reads the earlier report and runs only what failed
+  and what the retry changed.
+- A retry whose implementers changed no file is not reviewed or tested again. The orchestrator
+  compares a fingerprint of the working tree (the feature's own folder left out) taken when the
+  check failed with one taken when the implementers are done. When the two are the same, the
+  check that failed is asked once to look at its findings again, with what the implementers
+  answered. Findings it withdraws let the story go on; one that stands opens the story gate at
+  once, whatever retries are left, since another loop would change nothing.
 
 ### The final review
 

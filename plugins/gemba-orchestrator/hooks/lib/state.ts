@@ -15,7 +15,7 @@ export const PANE = 'gemba'
 const featureAtom = atom(
   { plugin: 'gemba-orchestrator', key: 'feature' } as const,
   null as FeatureState | null,
-  { shape: 'feature-4' },
+  { shape: 'feature-5' },
 )
 
 const sessionsAtom = atom(

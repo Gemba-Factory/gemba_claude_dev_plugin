@@ -1,7 +1,7 @@
 // The feature state machine. Pure: no `$`, no I/O, so every rule is unit-tested.
 // Hooks feed it events and act on the state it returns.
 
-import type { CheckException, FeatureState, Layer, PanelState, Stage, Story, StoryStatus, Verdict } from '../../types'
+import type { CheckException, FailedCheck, FeatureState, Layer, PanelState, Stage, Story, StoryStatus, Verdict } from '../../types'
 import { paths } from './feature'
 
 export const STAGES: readonly Stage[] = [
@@ -15,7 +15,10 @@ export const STAGES: readonly Stage[] = [
   'done',
 ]
 
-/** A failed review or test loops back to implement this many times before stopping at the gate. */
+/**
+ * A failed review or test loops back to implement this many times before stopping at the gate.
+ * A loop the implementers ended without changing a file does not go round again: see afterImplement.
+ */
 export const MAX_RETRIES = 2
 
 /** The story id of a check on the whole feature: the final review. */
@@ -35,7 +38,8 @@ export type StageResult = {
 export type MachineEvent =
   | { type: 'defined'; prefix: string; title: string; stories: Story[] }
   | { type: 'started'; agentId: string | null; token?: string; baseline?: string; inMain?: boolean }
-  | { type: 'stageDone'; result: StageResult; manual?: boolean; token?: string | null }
+  /** `tree`: a fingerprint of the working tree as the stage left it, when one was taken. */
+  | { type: 'stageDone'; result: StageResult; manual?: boolean; token?: string | null; tree?: string | null }
   | { type: 'stageFailed'; reason: string; token?: string | null }
   | { type: 'approve'; override?: boolean; note?: string }
   | { type: 'reject'; reason: string }
@@ -69,6 +73,7 @@ export function newFeature(slug: string, root: string, dir: string, now: string)
     rejectReason: null,
     failedReport: null,
     redoLayers: null,
+    failedCheck: null,
     exceptions: [],
     failure: null,
     running: null,
@@ -97,7 +102,7 @@ export function transition(state: FeatureState, event: MachineEvent, options: Ma
     case 'started':
       return onStarted(state, event, options.now, stamp, refuse)
     case 'stageDone':
-      return onStageDone(state, event.result, event.manual === true, options, stamp, refuse)
+      return onStageDone(state, event, options, stamp, refuse)
     case 'stageFailed':
       return onStageFailed(state, event.reason, stamp, refuse)
     case 'approve':
@@ -168,8 +173,11 @@ function onStageFailed(state: FeatureState, reason: string, stamp: Stamp, refuse
   return stamp({ ...state, status: 'failed', failure: reason, running: null })
 }
 
-function onStageDone(state: FeatureState, result: StageResult, manual: boolean, options: MachineOptions, stamp: Stamp, refuse: Refuse): Transition {
+function onStageDone(state: FeatureState, event: Extract<MachineEvent, { type: 'stageDone' }>, options: MachineOptions, stamp: Stamp, refuse: Refuse): Transition {
   if (state.gate !== null) return refuse(`gate '${state.gate}' is pending`)
+  const { result } = event
+  const manual = event.manual === true
+  const tree = event.tree ?? null
   const verdict: Verdict = {
     stage: state.stage,
     ok: result.ok,
@@ -189,10 +197,10 @@ function onStageDone(state: FeatureState, result: StageResult, manual: boolean, 
     case 'architect':
       return result.ok ? advance({ ...base, attempts: 0 }, options, stamp) : failed()
     case 'implement':
-      return state.currentStory === null ? refuse(waitingReason(state)) : afterImplement(base, result, state.running?.inMain === true, stamp)
+      return state.currentStory === null ? refuse(waitingReason(state)) : afterImplement(base, result, state.running?.inMain === true, tree, stamp)
     case 'review':
     case 'test':
-      return afterCheck(base, result, options, stamp)
+      return afterCheck(base, result, tree, options, stamp)
     case 'panel':
       return afterPanel(base, result, stamp)
     case 'pr':
@@ -202,39 +210,54 @@ function onStageDone(state: FeatureState, result: StageResult, manual: boolean, 
   }
 }
 
-/** A run in the main conversation covers every layer still to do, so review follows it directly. */
-function afterImplement(base: FeatureState, result: StageResult, inMain: boolean, stamp: Stamp): Transition {
+/**
+ * A run in the main conversation covers every layer still to do, so review follows it directly.
+ * A retry that left the tree as the failed check saw it has nothing new to review or test: the
+ * check that failed is asked to look at its findings again, with what the implementers answered.
+ */
+function afterImplement(base: FeatureState, result: StageResult, inMain: boolean, tree: string | null, stamp: Stamp): Transition {
   if (!result.ok) return stamp({ ...base, status: 'failed', failure: result.summary })
   const layers = activeLayers(base).length
   if (!inMain && base.layerIdx + 1 < layers) return stamp({ ...base, layerIdx: base.layerIdx + 1 }, true)
+  const failed = base.failedCheck
+  if (failed !== null && failed.tree !== null && failed.tree === tree) return stamp({ ...base, stage: failed.stage, layerIdx: 0, failedCheck: { ...failed, unchanged: true } }, true)
 
   return stamp({ ...base, stage: 'review', layerIdx: 0 }, true)
 }
 
-function afterCheck(base: FeatureState, result: StageResult, options: MachineOptions, stamp: Stamp): Transition {
+function afterCheck(base: FeatureState, result: StageResult, tree: string | null, options: MachineOptions, stamp: Stamp): Transition {
   const storyId = base.currentStory
-  if (result.ok && base.stage === 'review') return stamp({ ...base, stage: 'test', ...NO_FEEDBACK }, true)
+  // A test that failed before runs again for what changed since: it keeps what it is measured against.
+  const kept = base.failedCheck?.stage === 'test' ? {} : NO_FEEDBACK
+  if (result.ok && base.stage === 'review') return stamp({ ...base, stage: 'test', ...kept }, true)
   if (result.ok) {
     const stories = storyId ? setStatus(base.stories, storyId, 'done') : base.stories
 
     return advance({ ...base, stories, attempts: 0 }, options, stamp)
   }
-  if (base.attempts < MAX_RETRIES) {
-    const kind = base.stage === 'review' ? 'reviews' : 'tests'
-    const retry: FeatureState = {
-      ...base,
-      stage: 'implement',
-      layerIdx: 0,
-      attempts: base.attempts + 1,
-      rejectReason: result.summary,
-      failedReport: storyId ? paths(base.dir).report(kind, storyId, base.attempts) : null,
-      redoLayers: redoOf(base, result.layers),
-    }
-
-    return stamp(retry, true)
-  }
+  // Findings that stand after the implementers left the tree as it was: another loop changes nothing.
+  const isSettled = base.failedCheck?.unchanged === true
+  if (!isSettled && base.attempts < MAX_RETRIES) return stamp(retryOf(base, result, tree), true)
 
   return stamp({ ...base, gate: 'story', gateReason: 'failed' })
+}
+
+/** The story sent back to implement by the review or test that just failed. */
+function retryOf(base: FeatureState, result: StageResult, tree: string | null): FeatureState {
+  const stage = base.stage === 'review' ? 'review' : 'test'
+  const storyId = base.currentStory
+  const failedCheck: FailedCheck = { stage, tree, unchanged: false }
+
+  return {
+    ...base,
+    stage: 'implement',
+    layerIdx: 0,
+    attempts: base.attempts + 1,
+    rejectReason: result.summary,
+    failedReport: storyId ? paths(base.dir).report(stage === 'review' ? 'reviews' : 'tests', storyId, base.attempts) : null,
+    redoLayers: redoOf(base, result.layers),
+    failedCheck,
+  }
 }
 
 /**
@@ -430,7 +453,7 @@ function isFree(state: FeatureState, story: Story): boolean {
   return story.holder === null || story.holder === state.self
 }
 
-const NO_FEEDBACK = { rejectReason: null, failedReport: null, redoLayers: null } as const
+const NO_FEEDBACK = { rejectReason: null, failedReport: null, redoLayers: null, failedCheck: null } as const
 
 /**
  * The layers the current implement run works through: the ones a failed check named, when it

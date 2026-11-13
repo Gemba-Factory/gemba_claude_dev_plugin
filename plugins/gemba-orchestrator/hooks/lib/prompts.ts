@@ -9,6 +9,7 @@ import type { StageResult } from './machine'
 import { PANEL_WORKFLOW } from './panel'
 
 const LAYERS: readonly Layer[] = ['backend', 'web', 'mobile']
+type Check = 'review' | 'test'
 export const IMPLEMENT_SKILL = 'gemba-core:implement-story'
 
 export const LAYER_AGENTS: Readonly<Record<Layer, string>> = {
@@ -49,12 +50,37 @@ function feedback(feature: FeatureState): string[] {
   return ['', `Feedback on the previous attempt, address it first: ${feature.rejectReason}`, ...report]
 }
 
+/** The feedback of a failed check, for an implementer: what to fix, and what to do when nothing is theirs to fix. */
+function retryFeedback(feature: FeatureState): string[] {
+  const lines = feedback(feature)
+
+  return lines.length > 0 && feature.failedCheck !== null ? [...lines, NOTHING_TO_CHANGE] : lines
+}
+
 /** Where the implementers of this story and attempt left their reports, for whoever works next. */
 function implementReports(feature: FeatureState, story: Story): string {
   const pattern = paths(feature.dir).implementReport(story.id, '*', feature.attempts)
 
   return `Reports of the layers already implemented in this attempt are saved as ${pattern}: read the ones that exist, they name the endpoints, contracts and whatever was left undone.`
 }
+
+/**
+ * What an implementer runs before reporting. The whole suite is left out on purpose: run by each
+ * implementer and again by each test stage, it took most of the time of a feature of many stories.
+ */
+const IMPLEMENT_CHECKS =
+  "Before you report: build, apply the project's formatter to the files you changed (apply it, do not only verify it: spacing, import order and line endings are settled here, not found later by the test stage), " +
+  "and run the tests you added or changed and the ones that exercise the code you changed, with the test runner's filter. " +
+  "Do not run the whole suite, even where the project's CLAUDE.md lists it as part of done: the orchestrator runs it once, with the feature's last story."
+
+/** Said to an implementer sent back by a check: a retry that has nothing to change must say so, not invent a change. */
+const NOTHING_TO_CHANGE =
+  'If, having read that report, you find nothing of yours to change (a finding belongs to another story or another layer, or is wrong), change no file and answer each finding in your report with what you read. ' +
+  'The check is then asked to look at its findings again with your answer. Do not make a change only to have made one.'
+
+const SCOPED_TESTS =
+  "Run the tests this story added or changed and the ones that exercise the code it changed, with the test runner's filter (a class, a file, a name pattern). " +
+  "Do not run the whole suite, even where the project's CLAUDE.md asks for it at each change: it runs once, with the feature's last story."
 
 const LAYERS_ON_FAILURE =
   'When "ok" is false and only some layers need changes, add "layers" with those, from "backend", "web" and "mobile", so only they are redone.'
@@ -81,6 +107,7 @@ export function architectPrompt(feature: FeatureState, token: string): string {
     `The stories are implemented in this order, the order of stories.json with a story waiting only for the ones it depends on: ${order}.`,
     'Produce your plan in your usual template. In "Implementation order", key every step by story ID, cover every story and keep that order.',
     'The order is not yours to change: when a story needs another one first, name the missing dependency under "Open questions".',
+    `When an acceptance criterion of a story can only be shown once a later story is built, say so in that story's step, as "<criterion> deferred to <story IDs>": the test stage reads it and does not count that criterion as missing a test.`,
     `Do not write any file: the orchestrator saves your answer as ${feature.dir}/plan.md.`,
     ...feedback(feature),
     '',
@@ -98,8 +125,9 @@ export function implementPrompt(feature: FeatureState, story: Story, layer: Laye
     ...story.acceptance.map(ac => `- ${ac}`),
     '',
     'Implement only this story. Do not commit; leave the changes in the working tree for review.',
+    IMPLEMENT_CHECKS,
     'Report which acceptance criteria are covered by tests.',
-    ...feedback(feature),
+    ...retryFeedback(feature),
     '',
     contract('implement', token),
   ].join('\n')
@@ -121,7 +149,8 @@ export function mainImplementPrompt(feature: FeatureState, story: Story, layers:
     ...story.acceptance.map(ac => `- ${ac}`),
     '',
     'Implement only this story. Do not commit; leave the changes in the working tree for review.',
-    ...feedback(feature),
+    IMPLEMENT_CHECKS,
+    ...retryFeedback(feature),
     '',
     contract('implement', token, '', 'When the story is implemented, or you cannot finish it, end that answer with exactly one final line, and nothing after it:'),
     'Before that line, give the report the skill asks for; the orchestrator saves it for the reviewer.',
@@ -129,12 +158,18 @@ export function mainImplementPrompt(feature: FeatureState, story: Story, layers:
 }
 
 export function reviewPrompt(feature: FeatureState, story: Story, token: string): string {
+  const failed = feature.failedCheck
+  if (failed?.stage === 'review' && failed.unchanged) return recheckPrompt(feature, story, 'review', token)
+  const isRetry = failed?.stage === 'review' && feature.failedReport !== null
+  const earlier = isRetry ? [`The review of the attempt before is ${feature.failedReport}: check first that each blocking finding in it is fixed.`] : []
+
   return [
     `Review the changes made for story ${story.id} "${story.title}" of the feature ${feature.slug}.`,
     VERDICT_FIRST,
     diffHint(feature),
     `Check them against the plan in ${feature.dir}/plan.md, the story's acceptance criteria in ${feature.dir}/stories.json and the conventions.`,
     implementReports(feature, story),
+    ...earlier,
     'Set "ok" to false when there is any blocking finding.',
     '',
     contract('review', token),
@@ -142,16 +177,71 @@ export function reviewPrompt(feature: FeatureState, story: Story, token: string)
   ].join('\n')
 }
 
+/**
+ * The test stage of a story. It runs the story's own tests: the whole suite runs once, with the
+ * feature's last story. After a failed test it runs only what failed and what changed since, and
+ * when the implementers changed nothing it only looks at its findings again.
+ */
 export function testPrompt(feature: FeatureState, story: Story, token: string): string {
+  const failed = feature.failedCheck
+  if (failed?.stage === 'test' && failed.unchanged) return recheckPrompt(feature, story, 'test', token)
+  const isRetest = failed?.stage === 'test' && feature.failedReport !== null
+
   return [
-    `Run the tests affected by story ${story.id} "${story.title}" of the feature ${feature.slug}, and the static checks (build warnings, linter, analyzer) of the layers it touches.`,
+    `Run the checks of story ${story.id} "${story.title}" of the feature ${feature.slug}: its tests, and the static checks (build warnings, linter, analyzer, formatter) on the files it changed.`,
     VERDICT_FIRST,
-    diffHint(feature),
-    `Map the results to the acceptance criteria in ${feature.dir}/stories.json.`,
-    'Set "ok" to false when a test fails, an acceptance criterion has no test, or a static check reports a problem in a file the story changed.',
+    `The implementers' reports are saved as ${paths(feature.dir).implementReports(story.id)}: read them, they name the files this story created and changed and the tests written for it.`,
+    `Nothing is committed between two stories, so ${diffCommands(feature)} show the whole feature so far, not this story alone.`,
+    ...(isRetest ? retestScope(feature, story) : testScope(feature, story)),
+    `Map the results to the acceptance criteria in ${feature.dir}/stories.json. A criterion that ${feature.dir}/plan.md or the story's notes hand to another story is not a gap of this one: list it as deferred, with the story that closes it.`,
+    'Set "ok" to false when a test fails, when a criterion of this story has no test and is not deferred, or when a static check reports a problem in a file the story changed.',
     '',
     contract('test', token),
     LAYERS_ON_FAILURE,
+  ].join('\n')
+}
+
+/** What a first test run of a story covers: the story, or the whole feature when the story is its last. */
+function testScope(feature: FeatureState, story: Story): string[] {
+  const isLast = feature.stories.every(s => s.id === story.id || s.status === 'done')
+  if (!isLast) return [SCOPED_TESTS]
+  const layers = LAYERS.filter(l => feature.stories.some(s => s.layers.includes(l)))
+  const suites = layers.length > 0 ? `every test suite of the layers the feature touches (${layers.join(', ')})` : 'every test suite of the apps the feature touches'
+
+  return [
+    `This is the feature's last story, so the whole feature is checked here: run ${suites} in full, once. A failing test of an earlier story fails this stage like one of this story.`,
+    'Start a suite that takes more than a few minutes in the background and wait for its completion notice, running the other checks meanwhile.',
+  ]
+}
+
+/** After a failed test and a retry that changed files: what failed, and what changed since. */
+function retestScope(feature: FeatureState, story: Story): string[] {
+  const changed = paths(feature.dir).implementReport(story.id, '*', feature.attempts)
+
+  return [
+    `This is attempt ${feature.attempts + 1}. The test stage failed the attempt before; its report is ${feature.failedReport}: read it first, it says what passed and what failed.`,
+    `Run again only what failed there, and the tests and static checks of the files changed since: the implement reports of this attempt (${changed}) name them.`,
+    'What passed there and was not touched since stands: do not run it again, and say in your report that it stands from the earlier run.',
+  ]
+}
+
+/**
+ * Asked of a check whose findings the implementers answered without changing a file: there is
+ * nothing new to read or run, only the findings to look at again. One that stands opens the gate.
+ */
+function recheckPrompt(feature: FeatureState, story: Story, stage: Check, token: string): string {
+  const answers = paths(feature.dir).implementReport(story.id, '*', feature.attempts)
+
+  return [
+    `Look again at the findings that failed the ${stage} of story ${story.id} "${story.title}" of the feature ${feature.slug}.`,
+    VERDICT_FIRST,
+    `The ${stage} report is ${feature.failedReport ?? 'the last one saved for this story'}. The implementers then changed no file, and answer its findings in ${answers}.`,
+    `Read both, with the plan in ${feature.dir}/plan.md and the story in ${feature.dir}/stories.json.`,
+    "For each finding that failed the stage, decide whether it stands. Withdraw a finding that asks for what the plan or the story's notes hand to another story, and one their answer refutes once you have read the code. Any other finding stands.",
+    'The code is as that report saw it: do not run again what it ran, and do not look for new findings. Run a check only when a finding cannot be settled without it.',
+    'Set "ok" to true when no finding that failed the stage stands, and name each one you withdraw with the reason. Set "ok" to false when one stands: the story then waits for a person to decide.',
+    '',
+    contract(stage, token),
   ].join('\n')
 }
 
@@ -199,9 +289,13 @@ export function panelFixPrompt(feature: FeatureState, panel: PanelState, token: 
 }
 
 function diffHint(feature: FeatureState): string {
+  return `See the changes with ${diffCommands(feature)} (untracked files are new).`
+}
+
+function diffCommands(feature: FeatureState): string {
   const base = safeRef(feature.baseRef)
 
-  return `See the changes with \`git diff "$(git merge-base HEAD '${base}')"\` and \`git status --short\` (untracked files are new).`
+  return `\`git diff "$(git merge-base HEAD '${base}')"\` and \`git status --short\``
 }
 
 /**

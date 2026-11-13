@@ -16,7 +16,10 @@ implementation task that has no story: read "the story" as the task you were giv
   names the endpoints, contracts and gaps it left; build on what it says was built, not on the
   plan's draft of it.
 - On a retry, the review or test report you were pointed at. Fix every blocking finding in it
-  before anything else, and do not redo work it did not question.
+  before anything else, and do not redo work it did not question. When a finding is not yours
+  to fix (the plan gives it to another story or another layer, or the code shows it is wrong),
+  change no file for it and answer it in your report with what you read; do not make a change
+  only to have made one.
 - The root `CLAUDE.md` and the `CLAUDE.md` of each app or project you will touch. They name the
   real base classes, clients, test setup and commands. If the repository has several apps for a
   layer and the story does not say which, ask.
@@ -26,14 +29,27 @@ implementation task that has no story: read "the story" as the task you were giv
 
 | Layer | Conventions to load | Scaffolding, where it fits | Checks before reporting |
 |-------|---------------------|----------------------------|-------------------------|
-| `backend` | `gemba-dotnet:backend-conventions`, `gemba-dotnet:csharp-quality`, `gemba-core:api-design`, `gemba-dotnet:database` | `gemba-dotnet:new-entity`, `gemba-dotnet:new-api-endpoint` | `dotnet build` with no new warning in the files you changed, and the affected tests; `dotnet format --verify-no-changes --include <those files>` when the repository has an `.editorconfig` |
-| `web` | `gemba-nextjs:frontend-conventions`, `gemba-nextjs:typescript-quality`, `gemba-nextjs:ui-feedback`, `gemba-core:api-design` | `gemba-nextjs:new-page` | type-check, lint and tests |
-| `mobile` | `gemba-flutter:flutter-conventions`, `gemba-flutter:dart-quality`, `gemba-flutter:networking`, `gemba-core:api-design` | `gemba-flutter:new-feature` | `flutter analyze` and `flutter test` in the app folder; `dart format` on the edited files only |
+| `backend` | `gemba-dotnet:backend-conventions`, `gemba-dotnet:csharp-quality`, `gemba-core:api-design`, `gemba-dotnet:database` | `gemba-dotnet:new-entity`, `gemba-dotnet:new-api-endpoint` | `dotnet build` with no new warning in the files you changed, and the affected tests; `dotnet format --include <those files>` when the repository has an `.editorconfig` |
+| `web` | `gemba-nextjs:frontend-conventions`, `gemba-nextjs:typescript-quality`, `gemba-nextjs:ui-feedback`, `gemba-core:api-design` | `gemba-nextjs:new-page` | type-check, lint and the affected tests; the project's formatter (`prettier --write`, or its `format` script) on the files you changed |
+| `mobile` | `gemba-flutter:flutter-conventions`, `gemba-flutter:dart-quality`, `gemba-flutter:networking`, `gemba-core:api-design` | `gemba-flutter:new-feature` | `flutter analyze` and the affected tests (`flutter test <paths>`) in the app folder; `dart format` on the edited files only |
 
 The `*-conventions` skills hold each stack's architecture; the `*-quality` skills hold the
 language rules whose violation changes behaviour. A linter or analyzer finding in a file you
 changed is yours to fix, whether or not you introduced it on that line; findings elsewhere are
 noted in the report, not fixed.
+
+Two rules keep the checks in proportion to the change:
+
+- **The affected tests** are the ones you added or changed and the ones that exercise the code
+  you changed, run with the runner's filter (a class, a file, a name pattern). The full suite
+  is not part of a layer's checks, even where the project's `CLAUDE.md` lists it as part of
+  done: under the orchestrator the test stage runs it once, with the feature's last story.
+  Working by hand on a single task, run it once at the end, in the background when it takes
+  more than a few minutes.
+- **The formatter is applied, not only verified**, to the files you changed and no others. It
+  settles spacing, import order and the line endings the `.editorconfig` asks for, which a file
+  written on Windows does not have by itself. A formatting finding left for the test stage
+  costs a whole retry.
 
 - Load `gemba-core:security-baseline` before touching authentication, authorization, tenant
   scoping, tokens or cookies.

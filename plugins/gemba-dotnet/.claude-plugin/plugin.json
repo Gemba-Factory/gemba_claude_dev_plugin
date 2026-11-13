@@ -1,6 +1,6 @@
 {
   "name": "gemba-dotnet",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "ASP.NET Core backend conventions (EF Core + PostgreSQL), a backend agent, and schema design, scaffolding and audit skills",
   "author": {
     "name": "Gemba Factory"

@@ -31,6 +31,8 @@ export const paths = (dir: string) => ({
   /** `who` is the layer an agent implemented, or `main` when the main conversation did the work. */
   implementReport: (storyId: string, who: string, attempt: number) =>
     `${dir}/implement/${storyId}-${who}-${attempt + 1}.md`,
+  /** Every implement report of a story, whatever the layer and the attempt. */
+  implementReports: (storyId: string) => `${dir}/implement/${storyId}-*.md`,
   /** The final review, by round: what the workflow wrote, the report made from it, what the fixing run answered. */
   panelResult: (round: number) => `${dir}/reviews/final/result-${round}.json`,
   panelReport: (round: number) => `${dir}/reviews/final/report-${round}.md`,
