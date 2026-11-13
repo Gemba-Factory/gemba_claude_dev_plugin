@@ -26,9 +26,14 @@ implementation task that has no story: read "the story" as the task you were giv
 
 | Layer | Conventions to load | Scaffolding, where it fits | Checks before reporting |
 |-------|---------------------|----------------------------|-------------------------|
-| `backend` | `gemba-dotnet:backend-conventions`, `gemba-core:api-design`, `gemba-dotnet:database` | `gemba-dotnet:new-entity`, `gemba-dotnet:new-api-endpoint` | `dotnet build` and the affected tests |
-| `web` | `gemba-nextjs:frontend-conventions`, `gemba-nextjs:ui-feedback`, `gemba-core:api-design` | `gemba-nextjs:new-page` | type-check, lint and tests |
-| `mobile` | `gemba-flutter:flutter-conventions`, `gemba-flutter:networking`, `gemba-core:api-design` | `gemba-flutter:new-feature` | `flutter analyze` and `flutter test` in the app folder; `dart format` on the edited files only |
+| `backend` | `gemba-dotnet:backend-conventions`, `gemba-dotnet:csharp-quality`, `gemba-core:api-design`, `gemba-dotnet:database` | `gemba-dotnet:new-entity`, `gemba-dotnet:new-api-endpoint` | `dotnet build` with no new warning in the files you changed, and the affected tests; `dotnet format --verify-no-changes --include <those files>` when the repository has an `.editorconfig` |
+| `web` | `gemba-nextjs:frontend-conventions`, `gemba-nextjs:typescript-quality`, `gemba-nextjs:ui-feedback`, `gemba-core:api-design` | `gemba-nextjs:new-page` | type-check, lint and tests |
+| `mobile` | `gemba-flutter:flutter-conventions`, `gemba-flutter:dart-quality`, `gemba-flutter:networking`, `gemba-core:api-design` | `gemba-flutter:new-feature` | `flutter analyze` and `flutter test` in the app folder; `dart format` on the edited files only |
+
+The `*-conventions` skills hold each stack's architecture; the `*-quality` skills hold the
+language rules whose violation changes behaviour. A linter or analyzer finding in a file you
+changed is yours to fix, whether or not you introduced it on that line; findings elsewhere are
+noted in the report, not fixed.
 
 - Load `gemba-core:security-baseline` before touching authentication, authorization, tenant
   scoping, tokens or cookies.
