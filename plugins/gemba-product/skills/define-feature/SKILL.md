@@ -84,6 +84,10 @@ Show the stories and criteria to the user and revise until they agree.
 The repository files are the source of truth; the artifact is a read-only view of them. Always
 write the files first, even when the Artifact tool is available.
 
+Write `stories.json` only once the user has agreed to the stories, their criteria and their
+order. When the skill was started by `/gemba next`, that file is the last decision of the flow:
+the `gemba-orchestrator` plugin plans and builds the stories from it with no further approval.
+
 If the skill was invoked with a feature slug (for example by `/gemba next`), use it. Otherwise
 derive one: lowercase letters, digits and hyphens (`loyalty-coupons`).
 
@@ -109,6 +113,10 @@ derive one: lowercase letters, digits and hyphens (`loyalty-coupons`).
      ]
    }
    ```
+
+   List the stories in the order they should be built. The `gemba-orchestrator` plugin builds
+   them in the order of this file, a story waiting only for the ones in its `dependsOn`, and
+   nothing later reorders them: put every real prerequisite in `dependsOn`.
 
    `layers` lists the layers the story touches, from `backend`, `web` and `mobile`, in the order
    they should be built. Leave it empty for a story that fits none of them (infrastructure,

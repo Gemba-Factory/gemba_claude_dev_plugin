@@ -6,19 +6,32 @@
 import type { TurnCompleteInput, EngineInterface } from 'claude-code'
 
 import type { FeatureState } from '../../types'
-import { apply, publish, save, summary } from './driver'
-import type { Ctx } from './driver'
+import { apply, nowIso, publish, save } from './driver'
+import type { Ctx, Outcome } from './driver'
 import { paths, readStoriesIfDefined, storiesHash } from './feature'
 import { git, openPullRequest } from './github'
-import { activeLayers, allDone, findStory, waitingReason } from './machine'
+import { WHOLE_FEATURE, activeLayers, allDone, findStory, panelOf, waitingReason } from './machine'
 import * as prompts from './prompts'
-import { getFeature, patchFeature, setNotice } from './state'
+import { onPanelTurn, startPanel } from './review'
+import { PLUGIN, getFeature, patchFeature, setNotice } from './state'
 
 type AgentJob = { subagentType: string; prompt: string; description: string }
 
 const MAX_REPORT = 60_000
 export const SUBMIT_DELAY_MS = 50
 const RETRY_AFTER_MS = 10 * 60_000
+/** How long after an answer without a verdict the agent is asked again: by then its status says whether it is still at work. */
+export const REASK_DELAY_MS = 5_000
+/** How long the second ask may stay unanswered. */
+export const REASK_WAIT_MS = 5 * 60_000
+/** Heads what an agent wrote when asked again, kept after its first answer. */
+const ADDED = '## Added when asked for the verdict'
+const NO_VERDICT = 'the agent did not end with a valid GEMBA_RESULT line, also when asked again'
+/** An agent in one of these states has not finished: a turn of its ended, its work goes on. */
+const AT_WORK: readonly string[] = ['pending', 'running', 'waiting']
+
+/** A plan whose verdict was asked for again waits here: plan.md is written only once the verdict says ok. */
+const heldPlans = new Map<string, string>()
 
 export async function startStage($: EngineInterface, ctx: Ctx): Promise<string> {
   const feature = await getFeature($)
@@ -29,6 +42,8 @@ export async function startStage($: EngineInterface, ctx: Ctx): Promise<string> 
   switch (feature.stage) {
     case 'define':
       return startDefine($, ctx, feature)
+    case 'panel':
+      return startPanel($, ctx, feature)
     case 'pr':
       return startPr($, ctx, feature)
     case 'done':
@@ -53,7 +68,7 @@ async function startDefine($: EngineInterface, ctx: Ctx, feature: FeatureState):
     )
   })
 
-  return `Definition started for ${feature.slug}: answer define-feature's questions. Gate 'definition' opens once stories.json is written.`
+  return `Definition started for ${feature.slug}: answer define-feature's questions. The plan starts once stories.json is written.`
 }
 
 function jobFor(feature: FeatureState, token: string): AgentJob | string {
@@ -120,16 +135,21 @@ async function startInMain($: EngineInterface, ctx: Ctx, feature: FeatureState, 
   return `Implementing ${story.id} in this conversation. Review starts once the answer ends with its GEMBA_RESULT line.`
 }
 
-/**
- * Hands the layers still to do to the main conversation. Queued from a timer: from inside
- * /gemba the prompt would wait on the turn the command holds.
- */
+/** Hands the layers still to do to the main conversation. */
 function submitInMain($: EngineInterface, ctx: Ctx, feature: FeatureState, token: string): void {
   const story = findStory(feature, feature.currentStory)
   if (story === undefined) return
   const layers = activeLayers(feature).slice(feature.layerIdx)
-  const text = prompts.mainImplementPrompt(feature, story, layers, token)
-  const failed = (reason: string) => void apply($, ctx, { type: 'stageFailed', reason: `the implement prompt was not submitted: ${reason}` })
+  submitToMain($, ctx, token, prompts.mainImplementPrompt(feature, story, layers, token))
+}
+
+/**
+ * Submits a prompt to the main conversation for the run that carries `token`. Queued from a
+ * timer: from inside /gemba or a hook, the prompt would wait on the turn that holds it. A prompt
+ * that is dropped fails that run.
+ */
+export function submitToMain($: EngineInterface, ctx: Ctx, token: string | null, text: string): void {
+  const failed = (reason: string) => void apply($, ctx, { type: 'stageFailed', token, reason: `the prompt for ${token ?? 'the stage'} was not submitted: ${reason}` })
   $.clock.after(SUBMIT_DELAY_MS, () => {
     void $.prompt.submit({ text }).then(
       result => (result.drop === undefined ? undefined : failed(String(result.drop))),
@@ -169,9 +189,18 @@ export function prBody(feature: FeatureState): string {
     '',
     '### Tested',
     ...testedLines(feature),
+    ...finalReviewLines(feature, rel),
     ...(feature.issue === null ? [] : ['', `Closes #${feature.issue}`]),
     '',
   ].join('\n')
+}
+
+/** What the final review of the whole feature came to, when it ran. */
+function finalReviewLines(feature: FeatureState, rel: string): string[] {
+  const panel = feature.panel
+  if (panel === null || panel.summary === null) return []
+
+  return ['', '### Final review', `Round ${panel.round}: ${panel.summary} Report: \`${rel}/reviews/final/report-${panel.round}.md\`.`]
 }
 
 /** What the pull request says was tested: never more than the flow saw pass. */
@@ -188,8 +217,9 @@ function testedLines(feature: FeatureState): string[] {
     ...feature.exceptions.map(x => {
       const what = x.kind === 'override' ? `accepted although its ${x.stage} failed after every retry` : `${x.stage} marked done by hand`
       const note = x.note ? `: ${x.note.replace(/[\r\n]+/g, ' ')}` : ''
+      const whole = x.kind === 'override' ? 'The final review left blocking findings and the feature was accepted with them' : 'The final review was marked done by hand'
 
-      return `- ${x.storyId} ${what}${x.by ? ` (${x.by})` : ''}${note}`
+      return `- ${x.storyId === WHOLE_FEATURE ? whole : `${x.storyId} ${what}`}${x.by ? ` (${x.by})` : ''}${note}`
     }),
   ]
 }
@@ -199,63 +229,204 @@ export async function onTurnComplete($: EngineInterface, ctx: Ctx, e: TurnComple
   if (feature === null) return
   if (e.agentId === undefined) return onMainTurn($, ctx, feature, e)
   const running = feature.running
-  if (running === null || running.inMain || !isOurs(running, e)) return
+  if (running === null || running.inMain || !(await isOurs($, feature, running, e))) return
   if (e.reason !== 'answer') {
-    await apply($, ctx, { type: 'stageFailed', reason: `the agent ended with '${e.reason}'` })
+    await apply($, ctx, { type: 'stageFailed', token: running.token, reason: `the agent ended with '${e.reason}'` })
 
     return
   }
   await settle($, ctx, feature, e.answer)
 }
 
-/** Reads the verdict that ends a stage, saves what the stage produced and applies the transition. */
-async function settle($: EngineInterface, ctx: Ctx, feature: FeatureState, answer: string): Promise<void> {
+/**
+ * Reads the verdict that ends a stage, saves what the stage produced and applies the transition.
+ * Every transition names the run it ends, so one that lost a race with another is refused.
+ */
+export async function settle($: EngineInterface, ctx: Ctx, feature: FeatureState, answer: string): Promise<void> {
   const running = feature.running
   if (running === null) return
+  const token = running.token
   const result = prompts.parseResult(answer)
-  if (result === null || (result.stage !== undefined && result.stage !== running.stage)) {
-    const reason = result === null ? 'the agent did not end with a valid GEMBA_RESULT line' : `the verdict is for ${result.stage}, not ${running.stage}`
-    await apply($, ctx, { type: 'stageFailed', reason })
+  if (result === null) return settleWithoutVerdict($, ctx, feature, answer)
+  if (result.stage !== undefined && result.stage !== running.stage) {
+    announce($, await apply($, ctx, { type: 'stageFailed', token, reason: `the verdict is for ${result.stage}, not ${running.stage}` }))
 
     return
   }
-  const note = await writeOutput($, ctx, feature, answer, result.ok)
-  await apply($, ctx, { type: 'stageDone', result }, note)
+  if (!(await keepOutput($, feature, answer, result.ok))) {
+    announce($, await apply($, ctx, { type: 'stageFailed', token, reason: 'the plan was lost before its verdict arrived' }))
+
+    return
+  }
+  announce($, await apply($, ctx, { type: 'stageDone', token, result }, await issueNote($, feature, result.ok)))
 }
 
-/** The answer belongs to the running stage: same agent id, or its verdict line carries the run token. */
-function isOurs(running: NonNullable<FeatureState['running']>, e: TurnCompleteInput): boolean {
+/** An answer with no readable verdict: the first one starts the second ask, the next one ends the wait. */
+async function settleWithoutVerdict($: EngineInterface, ctx: Ctx, feature: FeatureState, answer: string): Promise<void> {
+  const token = feature.running?.token ?? null
+  if (wasAsked(feature.running)) {
+    // What the agent wrote after being asked is still part of its report, line or no line.
+    if (feature.stage !== 'architect') await appendReport($, feature, answer)
+
+    return settleUnread($, ctx, feature)
+  }
+  // Asked from a timer: by then the agent's status says whether this turn was its last.
+  $.clock.after(REASK_DELAY_MS, () => void askAgain($, ctx, token, answer).catch(error => $.ui.log(`gemba: could not ask for the verdict again: ${String(error)}`)))
+}
+
+/**
+ * An answer with no readable verdict: what it reports is kept, and the agent is asked once for
+ * the line alone. An agent still at work (waiting on its own background tasks) is left to finish.
+ */
+async function askAgain($: EngineInterface, ctx: Ctx, token: string | null, answer: string): Promise<void> {
+  const feature = await getFeature($)
+  const running = feature?.running ?? null
+  if (feature === null || running === null || running.token !== token || wasAsked(running)) return
+  if (!running.inMain && (await isAtWork($, running.agentId))) return
+  if (feature.stage === 'architect') heldPlans.set(token ?? '', answer)
+  else await saveReport($, feature, answer)
+  const askedAt = await nowIso($)
+  await patchFeature($, f => (f?.running?.token === token ? { ...f, running: { ...f.running, askedAt } } : f))
+  const text = prompts.reaskPrompt(running.stage, token ?? '')
+  if (!(await sendReask($, running, text))) await settleUnread($, ctx, feature)
+}
+
+async function isAtWork($: EngineInterface, agentId: string | null): Promise<boolean> {
+  if (agentId === null) return false
+  const agents = await $.agent.list().catch(() => [])
+  const status = agents.find(a => a.id === agentId)?.status
+
+  return status !== undefined && AT_WORK.includes(status)
+}
+
+/** Asks the agent, or the main conversation when it implements the story, for the verdict line. */
+async function sendReask($: EngineInterface, running: NonNullable<FeatureState['running']>, text: string): Promise<boolean> {
+  if (running.inMain) {
+    const submitted = await $.prompt.submit({ text }).catch(() => null)
+
+    return submitted !== null && submitted.drop === undefined
+  }
+  if (running.agentId === null) return false
+  const sent = await $.session.send({ to: { agentId: running.agentId }, text }).catch(() => null)
+
+  return sent?.isDelivered === true
+}
+
+/**
+ * No verdict even after asking. A run that changes code (a story's implementation, the fixes
+ * after the final review) goes on to the review that follows it, which checks the work whatever
+ * its author says of it; a plan, a review or a test is never read as passed.
+ */
+async function settleUnread($: EngineInterface, ctx: Ctx, feature: FeatureState): Promise<void> {
+  const token = feature.running?.token ?? null
+  heldPlans.delete(token ?? '')
+  const isReviewedNext = feature.stage === 'implement' || (feature.stage === 'panel' && panelOf(feature).phase === 'fix')
+  if (!isReviewedNext) {
+    announce($, await apply($, ctx, { type: 'stageFailed', token, reason: NO_VERDICT }))
+
+    return
+  }
+  const result = { ok: true, summary: 'No verdict line was returned; the report is saved and the review that follows checks the work.' }
+  announce($, await apply($, ctx, { type: 'stageDone', token, result }))
+}
+
+export function wasAsked(running: FeatureState['running']): running is NonNullable<FeatureState['running']> & { askedAt: string } {
+  return typeof running?.askedAt === 'string'
+}
+
+/** Says where the flow stands when it stops by itself: nobody typed a command to read the answer of. */
+export function announce($: EngineInterface, outcome: Outcome): void {
+  if (outcome.ok && outcome.feature?.status !== 'running') void $.ui.toast(`gemba: ${outcome.text}`)
+}
+
+/**
+ * The answer belongs to the running stage: same agent id, or its verdict line carries the run
+ * token. When the spawn gave no id and the answer no such line, the agent list says whether this
+ * plugin started that agent for this stage; its id is then kept, so it can be asked for the line.
+ */
+async function isOurs($: EngineInterface, feature: FeatureState, running: NonNullable<FeatureState['running']>, e: TurnCompleteInput): Promise<boolean> {
   if (running.agentId !== null) return running.agentId === e.agentId
   const line = prompts.resultLine(e.answer)
+  if (running.token !== null && line !== null && line.includes(`"${running.token}"`)) return true
+  const job = jobFor(feature, running.token ?? '')
+  if (typeof job === 'string') return false
+  // The last agent this plugin started of the stage's type: an earlier story's agent is not it.
+  const mine = (await $.agent.list().catch(() => [])).filter(a => a.type === job.subagentType && a.spawnedBy?.startsWith(PLUGIN))
+  const agentId = mine.at(-1)?.id
+  if (agentId === undefined || agentId !== e.agentId) return false
+  await patchFeature($, f => (f?.running?.token === running.token ? { ...f, running: { ...f.running, agentId } } : f))
 
-  return running.token !== null && line !== null && line.includes(`"${running.token}"`)
+  return true
 }
 
-/** Saves the plan or a report, and returns the Issue comment for it. */
-async function writeOutput($: EngineInterface, ctx: Ctx, feature: FeatureState, answer: string, ok: boolean): Promise<string | null> {
-  const text = prompts.stripResult(answer)
-  const files = paths(feature.dir)
-  if (feature.stage === 'architect') {
-    if (ok) await $.fs.write(files.plan, text)
+/**
+ * Saves what a verdict's answer produced: the plan once it is ok, or a report. What was kept at
+ * the first answer is never replaced by the answer to the second ask, whatever its length: that
+ * answer is added after it. False when a plan held for its verdict is gone, as after a reload.
+ */
+async function keepOutput($: EngineInterface, feature: FeatureState, answer: string, ok: boolean): Promise<boolean> {
+  const isAsked = wasAsked(feature.running)
+  if (feature.stage !== 'architect') {
+    await (isAsked ? appendReport($, feature, answer) : saveReport($, feature, answer))
 
-    return ok ? `Architecture plan written to \`plan.md\`; waiting at gate **plan**.` : null
+    return true
   }
+  const token = feature.running?.token ?? ''
+  const held = heldPlans.get(token)
+  heldPlans.delete(token)
+  const plan = isAsked ? (held === undefined ? undefined : withAddition(prompts.stripResult(held), answer)) : prompts.stripResult(answer)
+  if (ok && plan !== undefined) await $.fs.write(paths(feature.dir).plan, plan)
+
+  return !ok || plan !== undefined
+}
+
+/** A first answer followed by what the agent wrote when asked for its verdict, when that is more than the line. */
+function withAddition(first: string, second: string): string {
+  const more = prompts.stripResult(second).trim()
+
+  return more === '' ? first : `${first.trimEnd()}\n\n${ADDED}\n\n${more}\n`
+}
+
+async function appendReport($: EngineInterface, feature: FeatureState, answer: string): Promise<void> {
+  const file = reportFile(feature)
+  if (file === null) return
+  const first = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
+  await $.fs.write(file, withAddition(first, answer))
+}
+
+/** Where the running stage's report goes; null for a stage that writes none. */
+function reportFile(feature: FeatureState): string | null {
+  const files = paths(feature.dir)
   const storyId = feature.currentStory ?? 'story'
   if (feature.stage === 'implement') {
     // Kept in the repository for the next layer's agent and the reviewer; not posted to the Issue.
     const who = feature.running?.inMain ? 'main' : (activeLayers(feature)[feature.layerIdx] ?? 'main')
-    await $.fs.write(files.implementReport(storyId, who, feature.attempts), text)
 
-    return null
+    return files.implementReport(storyId, who, feature.attempts)
   }
+  if (feature.stage === 'panel') return files.panelFix(panelOf(feature).round)
   if (feature.stage !== 'review' && feature.stage !== 'test') return null
-  await $.fs.write(files.report(feature.stage === 'review' ? 'reviews' : 'tests', storyId, feature.attempts), text)
+
+  return files.report(feature.stage === 'review' ? 'reviews' : 'tests', storyId, feature.attempts)
+}
+
+async function saveReport($: EngineInterface, feature: FeatureState, answer: string): Promise<void> {
+  const file = reportFile(feature)
+  if (file !== null) await $.fs.write(file, prompts.stripResult(answer))
+}
+
+/** The Issue comment for a finished stage: the plan's notice, or the saved review or test report. */
+async function issueNote($: EngineInterface, feature: FeatureState, ok: boolean): Promise<string | null> {
+  if (feature.stage === 'architect') return ok ? 'Architecture plan written to `plan.md`.' : null
+  const file = feature.stage === 'review' || feature.stage === 'test' ? reportFile(feature) : null
+  if (file === null) return null
+  const text = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
   // The Issue may be readable by more people than the repo's files: secrets are masked there.
   const shown = prompts.redact(text)
   const body = shown.length > MAX_REPORT ? shown.slice(0, MAX_REPORT) + '\n\n…(truncated)' : shown
 
   return [
-    `**${feature.stage}** of ${storyId}, attempt ${feature.attempts + 1}: ${ok ? 'passed' : 'failed'}.`,
+    `**${feature.stage}** of ${feature.currentStory ?? 'story'}, attempt ${feature.attempts + 1}: ${ok ? 'passed' : 'failed'}.`,
     '',
     '<details><summary>Report</summary>',
     '',
@@ -270,6 +441,7 @@ async function writeOutput($: EngineInterface, ctx: Ctx, feature: FeatureState, 
  */
 async function onMainTurn($: EngineInterface, ctx: Ctx, feature: FeatureState, e: TurnCompleteInput): Promise<void> {
   if (feature.status !== 'running') return
+  if (feature.stage === 'panel') return onPanelTurn($, ctx, feature, e)
   if (feature.stage === 'implement' && feature.running?.inMain) {
     // The conversation may take several turns: only the answer carrying this run's line ends the stage.
     const line = prompts.resultLine(e.answer)
@@ -285,7 +457,7 @@ async function onMainTurn($: EngineInterface, ctx: Ctx, feature: FeatureState, e
     const parsed = await readStoriesIfDefined($, feature.dir)
     if (parsed === null) return
     const defined = await apply($, ctx, { type: 'defined', prefix: parsed.prefix, title: parsed.title || feature.title, stories: parsed.stories })
-    if (defined.ok) $.ui.toast(`gemba: ${summary(defined.feature as FeatureState)}`)
+    if (defined.ok) void $.ui.toast(`gemba: ${defined.text}`)
   } catch (error) {
     await setNotice($, `stories.json: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -313,12 +485,23 @@ export async function retryStage($: EngineInterface, ctx: Ctx, force: boolean): 
   return startStage($, ctx)
 }
 
-/** Fails a stage whose agent has not answered within the configured time, so it never stays running. */
+/**
+ * Ends a stage whose agent stays silent, so it never stays running: after the stage timeout, or
+ * sooner when the agent was asked for its verdict and has stopped without giving it. An agent the
+ * ask set back to work keeps the whole stage timeout: its tree is not reviewed while it edits it.
+ */
 export async function failStuckStage($: EngineInterface, ctx: Ctx): Promise<void> {
   const feature = await getFeature($)
-  if (feature?.status !== 'running' || feature.running === null) return
-  const age = (await $.clock.now()) - Date.parse(feature.running.startedAt)
-  // Define and an implement run in the main conversation go at the person's pace: no timeout.
-  if (feature.stage === 'define' || feature.running.inMain || age < ctx.settings.stageTimeoutMinutes * 60_000) return
-  await apply($, ctx, { type: 'stageFailed', reason: `no answer after ${ctx.settings.stageTimeoutMinutes} min` })
+  const running = feature?.running ?? null
+  if (feature?.status !== 'running' || running === null) return
+  // Define and a run that changes code in the main conversation go at the person's pace: no
+  // timeout. A round of the final review goes at the workflow's: one that never writes its
+  // result (workflows switched off, an older gemba-core) must not stay running for ever.
+  const isPanelRound = feature.stage === 'panel' && panelOf(feature).phase === 'review'
+  if (feature.stage === 'define' || (running.inMain && !isPanelRound)) return
+  const now = await $.clock.now()
+  const isSilent = wasAsked(running) && now - Date.parse(running.askedAt) >= REASK_WAIT_MS
+  if (isSilent && !(await isAtWork($, running.agentId))) return settleUnread($, ctx, feature)
+  if (now - Date.parse(running.startedAt) < ctx.settings.stageTimeoutMinutes * 60_000) return
+  await apply($, ctx, { type: 'stageFailed', token: running.token, reason: `no answer after ${ctx.settings.stageTimeoutMinutes} min` })
 }

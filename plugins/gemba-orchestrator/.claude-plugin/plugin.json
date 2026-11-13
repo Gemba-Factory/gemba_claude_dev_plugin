@@ -1,18 +1,24 @@
 {
   "name": "gemba-orchestrator",
-  "version": "0.2.0",
-  "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, human gates, and GitHub Issue status",
+  "version": "0.4.0",
+  "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, story by story in the order they were written, and GitHub Issue status",
   "author": {
     "name": "Gemba Factory"
   },
   "types": "./types/index.d.ts",
   "dependencies": ["gemba-core", "gemba-product"],
   "userConfig": {
-    "perStoryGate": {
+    "finalReview": {
       "type": "boolean",
-      "title": "Gate after each story",
-      "description": "Stop for a human approval after every story. Off: only before the pull request.",
+      "title": "Final review by a panel",
+      "description": "Once every story is done, have a panel of independent reviewers read the whole feature before the pull request (the gemba-core:panel-review workflow). Off: the pull request follows the last story.",
       "default": true
+    },
+    "finalReviewers": {
+      "type": "number",
+      "title": "Reviewers on the panel",
+      "description": "The least number of reviewers on that panel. A feature that touches more layers gets more.",
+      "default": 10
     },
     "githubSync": {
       "type": "boolean",

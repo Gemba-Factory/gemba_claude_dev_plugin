@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { DIR, NOW, ROOT, STORIES, gembaCommand, world } from './world'
+import { DIR, NOW, ROOT, STORIES, answerLast, gembaCommand, world } from './world'
 import type { Run, World } from './world'
 
 /** A fake GitHub holding one repo's Issues, answering the gh calls the mod makes. */
@@ -85,20 +85,23 @@ test('start creates the feature Issue, and each transition updates its labels, s
   await defined($, w)
 
   expect(gh.issues.get(42)?.title).toBe('[demo] demo')
-  expect(gh.issues.get(42)?.labels).toContain('gemba:gate/definition')
+  expect(gh.issues.get(42)?.labels).toEqual(['gemba:feature', 'gemba:stage/architect'])
+  expect(stateOf(gh).stage).toBe('architect')
   expect(stateOf(gh).stories).toEqual({ 'DEMO-01': 'todo', 'DEMO-02': 'todo' })
   expect(JSON.parse(w.files.get(`${DIR}/stories.json`) ?? '{}').issue).toBe(42)
 
-  await gemba($, 'approve looks good')
-  expect(gh.issues.get(42)?.labels).toEqual(['gemba:feature', 'gemba:stage/architect'])
-  expect(stateOf(gh).stage).toBe('architect')
-  expect(gh.comments.at(-1)?.body).toContain('Approval note: looks good')
+  await answerLast($, w)
+  expect(gh.issues.get(42)?.labels).toEqual(['gemba:feature', 'gemba:stage/implement'])
+  expect(stateOf(gh).currentStory).toBe('DEMO-01')
+  expect(gh.comments.some(c => c.body.includes('Architecture plan written to `plan.md`.'))).toBe(true)
 })
 
 test('a newer state on the Issue wins over the local one', async ($, on) => {
   const gh = new FakeGitHub()
   const w = world(on, { gh: gh.answer })
   await defined($, w)
+  // A stage running here keeps its state; one that stopped takes the Issue's.
+  await gemba($, 'fail stopped by hand')
   const issue = gh.issues.get(42)
   if (issue === undefined) throw new Error('no issue')
   const newer = { ...stateOf(gh), rev: Number(stateOf(gh).rev) + 5, stage: 'implement', gate: null, currentStory: 'DEMO-01', assignee: 'sara' }
@@ -147,7 +150,7 @@ test('the team list comes from the open feature Issues', async ($, on) => {
   await defined($, w)
 
   const text = await gemba($, 'sessions')
-  expect(text).toContain('#42 demo define ⏸ definition')
+  expect(text).toContain('#42 demo architect')
 })
 
 test('without gh authentication the flow keeps working locally', async ($, on) => {
@@ -155,5 +158,6 @@ test('without gh authentication the flow keeps working locally', async ($, on) =
   await defined($, w)
 
   expect(await gemba($, 'status')).toContain('gh is not authenticated')
-  expect(await gemba($, 'approve')).toContain('stage architect')
+  expect(await gemba($, 'status')).toContain('stage architect, running')
+  expect(w.spawns[0]?.subagentType).toBe('gemba-core:architect')
 })

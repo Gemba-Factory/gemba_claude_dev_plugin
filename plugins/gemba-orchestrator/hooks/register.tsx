@@ -1,5 +1,5 @@
 // gemba-orchestrator: drives one feature through define → architect →
-// implement → review → test → PR with the Gemba agents and human gates.
+// implement → review → test → PR with the Gemba agents, story by story.
 // This file only wires hooks; the logic lives in ./lib.
 
 import type { EngineInterface, Register } from 'claude-code'
@@ -24,7 +24,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'gemba',
       description: 'Drive a feature through define, architect, implement, review, test and PR',
-      argumentHint: 'start <slug> | status | next | approve | reject <reason> | sessions | pane',
+      argumentHint: 'start <slug> | status | next [--retry] | approve --override | reject <reason> | sessions | pane',
       immediate: true,
     })
     const ctx = await ctxOf($, settings)
@@ -52,8 +52,8 @@ export const register: Register = (on, options) => {
     return { text }
   })
 
-  // Denies the model's `git push` / `gh pr create` while a gate is pending, so the
-  // flow cannot be skipped by accident. On an internal error it lets the call
+  // Denies the model's `git push` / `gh pr create` while a failed story waits at its gate, so
+  // it cannot be shipped by accident. On an internal error it lets the call
   // through: a broken guard must not block every Bash call.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const feature = await getFeature($)
