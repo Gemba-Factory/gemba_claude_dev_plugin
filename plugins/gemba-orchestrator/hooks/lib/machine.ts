@@ -29,8 +29,8 @@ export type StageResult = {
 export type MachineEvent =
   | { type: 'defined'; prefix: string; title: string; stories: Story[] }
   | { type: 'started'; agentId: string | null; token?: string; baseline?: string; inMain?: boolean }
-  | { type: 'stageDone'; result: StageResult; manual?: boolean }
-  | { type: 'stageFailed'; reason: string }
+  | { type: 'stageDone'; result: StageResult; manual?: boolean; token?: string | null }
+  | { type: 'stageFailed'; reason: string; token?: string | null }
   | { type: 'approve'; override?: boolean; note?: string }
   | { type: 'reject'; reason: string }
   | { type: 'pickStory' }
@@ -78,6 +78,10 @@ export function transition(state: FeatureState, event: MachineEvent, options: Ma
     autoContinue,
   })
   const refuse = (error: string): Transition => ({ state, error, autoContinue: false })
+  // An answer and a timeout can both try to end the same run: the one that comes second names a
+  // run that is no longer the current one, and must not end the stage that followed it.
+  const isStale = (event.type === 'stageDone' || event.type === 'stageFailed') && event.token !== undefined && !isCurrentRun(state, event.token)
+  if (isStale) return refuse('that run is no longer the current one')
 
   switch (event.type) {
     case 'defined':
@@ -95,6 +99,10 @@ export function transition(state: FeatureState, event: MachineEvent, options: Ma
     case 'pickStory':
       return onPickStory(state, stamp, refuse)
   }
+}
+
+function isCurrentRun(state: FeatureState, token: string | null): boolean {
+  return state.status === 'running' && state.running !== null && state.running.token === token
 }
 
 type Stamp = (next: FeatureState, autoContinue?: boolean) => Transition

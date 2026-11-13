@@ -191,6 +191,42 @@ test('a second ask left unanswered does not hold the story', LOCAL, async ($, on
   expect(w.spawns[2]?.subagentType).toBe('gemba-flutter:flutter-dev')
 })
 
+test('an agent the second ask set back to work is not reviewed while it still edits the tree', LOCAL, async ($, on) => {
+  const w = world(on)
+  await defined($, w)
+  await answerLast($, w)
+  await answer($, 'agent-2', 'Entity done, controller next.')
+  await w.clock.advance(REASK_DELAY_MS + 100)
+  expect(w.sent).toHaveLength(1)
+
+  w.agentStatus.set('agent-2', 'running')
+  await w.clock.advance(REASK_WAIT_MS + 5 * 60_000)
+  expect(w.spawns).toHaveLength(2)
+  expect(await gemba($, 'status')).toContain('stage implement (DEMO-01), running')
+
+  w.agentStatus.set('agent-2', 'completed')
+  await answer($, 'agent-2', `${REPORT}\n${verdict('implement', true, tokenOf(w, 1))}`)
+  expect(w.spawns[2]?.subagentType).toBe('gemba-flutter:flutter-dev')
+  const report = w.files.get(`${DIR}/implement/DEMO-01-backend-1.md`) ?? ''
+  expect(report).toContain('Entity done, controller next.')
+  expect(report).toContain('Added POST /api/v1/coupons.')
+})
+
+test('what an agent writes with its late verdict is added to its first answer, never put in its place', LOCAL, async ($, on) => {
+  const w = world(on)
+  await defined($, w)
+  await answer($, 'agent-1', `## Plan\n\n${REPORT}`)
+  await w.clock.advance(REASK_DELAY_MS + 100)
+  const preamble = 'The plan above covers both stories, keyed by ID. '.repeat(10)
+
+  await answer($, 'agent-1', `${preamble}\n${verdict('architect', true, tokenOf(w, 0)).split('\n').at(-1)}`)
+  const plan = w.files.get(`${DIR}/plan.md`) ?? ''
+  expect(plan.startsWith('## Plan')).toBe(true)
+  expect(plan).toContain('Added POST /api/v1/coupons.')
+  expect(plan).toContain('## Added when asked for the verdict')
+  expect(plan).not.toContain('GEMBA_RESULT')
+})
+
 test('an agent waiting on its own background work is left to finish, not asked for a verdict', LOCAL, async ($, on) => {
   const w = world(on)
   await defined($, w)

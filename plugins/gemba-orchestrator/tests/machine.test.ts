@@ -132,6 +132,17 @@ describe('stories', () => {
     expect(runOrder(stories).map(s => s.id)).toEqual(['DEMO-03', 'DEMO-01', 'DEMO-02'])
   })
 
+  test('a verdict or a timeout for a run that already ended does not end the stage that followed it', () => {
+    const implementing = run(planned([story('DEMO-01')]), [{ type: 'started', agentId: 'a1', token: 'run-1' }])
+    const reviewing = run(implementing, [{ type: 'stageDone', token: 'run-1', result: { ok: true, summary: 'ok' } }, { type: 'started', agentId: 'a2', token: 'run-2' }])
+    expect(reviewing.stage).toBe('review')
+
+    const late: MachineEvent = { type: 'stageDone', token: 'run-1', result: { ok: true, summary: 'no verdict line' } }
+    expect(transition(reviewing, late, OPTIONS).error).toBe('that run is no longer the current one')
+    expect(transition(reviewing, { type: 'stageFailed', token: 'run-1', reason: 'no answer' }, OPTIONS).error).toBe('that run is no longer the current one')
+    expect(transition(reviewing, { type: 'stageDone', token: 'run-2', result: { ok: true, summary: 'ok' } }, OPTIONS).state.stage).toBe('test')
+  })
+
   test('a story another session holds is skipped', () => {
     const state = planned([story('DEMO-01'), story('DEMO-02')])
     const held = { ...state, self: 'me', stories: state.stories.map(s => (s.id === 'DEMO-01' ? { ...s, holder: 'someone' } : s)) }
@@ -176,6 +187,12 @@ describe('parsing', () => {
     expect(() => parseStories('{')).toThrow('not valid JSON')
     expect(() => parseStories(JSON.stringify({ stories: [{ id: 'bad id' }] }))).toThrow('invalid id')
     expect(() => parseStories(JSON.stringify({ stories: [{ id: 'A-01', dependsOn: ['A-09'] }] }))).toThrow('unknown story A-09')
+  })
+
+  test('stories that depend on each other in a cycle are refused when the file is read', () => {
+    const cycle = [{ id: 'A-01', dependsOn: ['A-02'] }, { id: 'A-02', dependsOn: ['A-01'] }, { id: 'A-03' }, { id: 'A-04', dependsOn: ['A-02'] }]
+    expect(() => parseStories(JSON.stringify({ stories: cycle }))).toThrow('dependency cycle: A-01, A-02, A-04 can never start')
+    expect(parseStories(JSON.stringify({ stories: [{ id: 'A-01', dependsOn: ['A-02'] }, { id: 'A-02' }] })).stories).toHaveLength(2)
   })
 
   test('the Issue state block round-trips and a newer remote state is taken', () => {

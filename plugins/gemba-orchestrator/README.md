@@ -76,8 +76,9 @@ Every command answers in text, so the flow also works where no pane is drawn (cl
 - Stories run in the order of `stories.json`. A story moves back only behind the ones in its
   `dependsOn`, and a story another session holds is skipped. Nothing else reorders them: the
   architect is given the order and plans in it, and `/gemba status` and the pane number the
-  stories in it. To change the order, change the file or a story's `dependsOn`. When no story is
-  ready, the feature waits and `/gemba next` says who holds what.
+  stories in it. To change the order, change the file or a story's `dependsOn`. Stories that
+  depend on each other in a cycle are refused when the file is read. When no story is ready, the
+  feature waits and `/gemba next` says who holds what.
 - **PR** is the one stage a person starts, with `/gemba next`, once every story is done and the
   working tree is committed. It pushes the feature branch and opens the pull request with
   `gh pr create`. The description lists the stories that passed review and test, and separately
@@ -92,9 +93,13 @@ the stage is not failed for it:
 - The line is read wherever it sits on its line: in backticks, in bold, in a list item.
 - The report is saved, and a few seconds later the agent is asked once for the line alone. An
   agent that is still waiting on its own background work is left to finish instead.
-- If the line still does not come within five minutes, an implement run goes on to review, which
-  checks the work whatever the implementer says of it. A plan, a review or a test is never read
-  as passed: the stage fails with its report kept, and `/gemba next --retry` reruns it.
+- If the agent has stopped and the line still has not come after five minutes, an implement run
+  goes on to review, which checks the work whatever the implementer says of it. A plan, a review
+  or a test is never read as passed: the stage fails with its report kept, and
+  `/gemba next --retry` reruns it. An agent that the ask set back to work is not cut short: it
+  keeps the whole `stageTimeoutMinutes`, and nothing reviews the tree while it edits it.
+- What the agent writes with a late verdict is added after its first answer, never put in its
+  place.
 - With `implementMode` set to `main`, a line that cannot be read is asked for again in the
   conversation. An answer with no line at all is ordinary conversation; `/gemba done` ends the
   stage by hand.

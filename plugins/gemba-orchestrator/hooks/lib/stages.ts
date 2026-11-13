@@ -23,8 +23,8 @@ const RETRY_AFTER_MS = 10 * 60_000
 export const REASK_DELAY_MS = 5_000
 /** How long the second ask may stay unanswered. */
 export const REASK_WAIT_MS = 5 * 60_000
-/** Below this, the answer to a second ask is the line and a few words, not a report to keep. */
-const MIN_REPORT = 300
+/** Heads what an agent wrote when asked again, kept after its first answer. */
+const ADDED = '## Added when asked for the verdict'
 const NO_VERDICT = 'the agent did not end with a valid GEMBA_RESULT line, also when asked again'
 /** An agent in one of these states has not finished: a turn of its ended, its work goes on. */
 const AT_WORK: readonly string[] = ['pending', 'running', 'waiting']
@@ -213,37 +213,47 @@ export async function onTurnComplete($: EngineInterface, ctx: Ctx, e: TurnComple
   const running = feature.running
   if (running === null || running.inMain || !(await isOurs($, feature, running, e))) return
   if (e.reason !== 'answer') {
-    await apply($, ctx, { type: 'stageFailed', reason: `the agent ended with '${e.reason}'` })
+    await apply($, ctx, { type: 'stageFailed', token: running.token, reason: `the agent ended with '${e.reason}'` })
 
     return
   }
   await settle($, ctx, feature, e.answer)
 }
 
-/** Reads the verdict that ends a stage, saves what the stage produced and applies the transition. */
+/**
+ * Reads the verdict that ends a stage, saves what the stage produced and applies the transition.
+ * Every transition names the run it ends, so one that lost a race with another is refused.
+ */
 async function settle($: EngineInterface, ctx: Ctx, feature: FeatureState, answer: string): Promise<void> {
   const running = feature.running
   if (running === null) return
+  const token = running.token
   const result = prompts.parseResult(answer)
-  if (result === null) {
-    if (wasAsked(running)) return settleUnread($, ctx, feature)
-    const token = running.token
-    // Asked from a timer: by then the agent's status says whether this turn was its last.
-    $.clock.after(REASK_DELAY_MS, () => void askAgain($, ctx, token, answer).catch(error => $.ui.log(`gemba: could not ask for the verdict again: ${String(error)}`)))
-
-    return
-  }
+  if (result === null) return settleWithoutVerdict($, ctx, feature, answer)
   if (result.stage !== undefined && result.stage !== running.stage) {
-    announce($, await apply($, ctx, { type: 'stageFailed', reason: `the verdict is for ${result.stage}, not ${running.stage}` }))
+    announce($, await apply($, ctx, { type: 'stageFailed', token, reason: `the verdict is for ${result.stage}, not ${running.stage}` }))
 
     return
   }
   if (!(await keepOutput($, feature, answer, result.ok))) {
-    announce($, await apply($, ctx, { type: 'stageFailed', reason: 'the plan was lost before its verdict arrived' }))
+    announce($, await apply($, ctx, { type: 'stageFailed', token, reason: 'the plan was lost before its verdict arrived' }))
 
     return
   }
-  announce($, await apply($, ctx, { type: 'stageDone', result }, await issueNote($, feature, result.ok)))
+  announce($, await apply($, ctx, { type: 'stageDone', token, result }, await issueNote($, feature, result.ok)))
+}
+
+/** An answer with no readable verdict: the first one starts the second ask, the next one ends the wait. */
+async function settleWithoutVerdict($: EngineInterface, ctx: Ctx, feature: FeatureState, answer: string): Promise<void> {
+  const token = feature.running?.token ?? null
+  if (wasAsked(feature.running)) {
+    // What the agent wrote after being asked is still part of its report, line or no line.
+    if (feature.stage !== 'architect') await appendReport($, feature, answer)
+
+    return settleUnread($, ctx, feature)
+  }
+  // Asked from a timer: by then the agent's status says whether this turn was its last.
+  $.clock.after(REASK_DELAY_MS, () => void askAgain($, ctx, token, answer).catch(error => $.ui.log(`gemba: could not ask for the verdict again: ${String(error)}`)))
 }
 
 /**
@@ -289,14 +299,15 @@ async function sendReask($: EngineInterface, running: NonNullable<FeatureState['
  * whatever the implementer says of it; a plan, a review or a test is never read as passed.
  */
 async function settleUnread($: EngineInterface, ctx: Ctx, feature: FeatureState): Promise<void> {
-  heldPlans.delete(feature.running?.token ?? '')
+  const token = feature.running?.token ?? null
+  heldPlans.delete(token ?? '')
   if (feature.stage !== 'implement') {
-    announce($, await apply($, ctx, { type: 'stageFailed', reason: NO_VERDICT }))
+    announce($, await apply($, ctx, { type: 'stageFailed', token, reason: NO_VERDICT }))
 
     return
   }
   const result = { ok: true, summary: 'The implementer returned no verdict line; its report is saved and the review checks the work.' }
-  announce($, await apply($, ctx, { type: 'stageDone', result }))
+  announce($, await apply($, ctx, { type: 'stageDone', token, result }))
 }
 
 function wasAsked(running: FeatureState['running']): running is NonNullable<FeatureState['running']> & { askedAt: string } {
@@ -305,7 +316,7 @@ function wasAsked(running: FeatureState['running']): running is NonNullable<Feat
 
 /** Says where the flow stands when it stops by itself: nobody typed a command to read the answer of. */
 function announce($: EngineInterface, outcome: Outcome): void {
-  if (outcome.feature?.status !== 'running') void $.ui.toast(`gemba: ${outcome.text}`)
+  if (outcome.ok && outcome.feature?.status !== 'running') void $.ui.toast(`gemba: ${outcome.text}`)
 }
 
 /**
@@ -329,23 +340,38 @@ async function isOurs($: EngineInterface, feature: FeatureState, running: NonNul
 }
 
 /**
- * Saves what a verdict's answer produced: the plan once it is ok, or a report. The answer to a
- * second ask is the line alone, and then what was kept at the first answer stands. False when
- * a plan held for its verdict is gone, as after a reload.
+ * Saves what a verdict's answer produced: the plan once it is ok, or a report. What was kept at
+ * the first answer is never replaced by the answer to the second ask, whatever its length: that
+ * answer is added after it. False when a plan held for its verdict is gone, as after a reload.
  */
 async function keepOutput($: EngineInterface, feature: FeatureState, answer: string, ok: boolean): Promise<boolean> {
-  const isReport = !wasAsked(feature.running) || prompts.stripResult(answer).trim().length >= MIN_REPORT
+  const isAsked = wasAsked(feature.running)
   if (feature.stage !== 'architect') {
-    if (isReport) await saveReport($, feature, answer)
+    await (isAsked ? appendReport($, feature, answer) : saveReport($, feature, answer))
 
     return true
   }
   const token = feature.running?.token ?? ''
-  const plan = isReport ? answer : heldPlans.get(token)
+  const held = heldPlans.get(token)
   heldPlans.delete(token)
-  if (ok && plan !== undefined) await $.fs.write(paths(feature.dir).plan, prompts.stripResult(plan))
+  const plan = isAsked ? (held === undefined ? undefined : withAddition(prompts.stripResult(held), answer)) : prompts.stripResult(answer)
+  if (ok && plan !== undefined) await $.fs.write(paths(feature.dir).plan, plan)
 
   return !ok || plan !== undefined
+}
+
+/** A first answer followed by what the agent wrote when asked for its verdict, when that is more than the line. */
+function withAddition(first: string, second: string): string {
+  const more = prompts.stripResult(second).trim()
+
+  return more === '' ? first : `${first.trimEnd()}\n\n${ADDED}\n\n${more}\n`
+}
+
+async function appendReport($: EngineInterface, feature: FeatureState, answer: string): Promise<void> {
+  const file = reportFile(feature)
+  if (file === null) return
+  const first = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
+  await $.fs.write(file, withAddition(first, answer))
 }
 
 /** Where the running stage's report goes; null for a stage that writes none. */
@@ -437,15 +463,20 @@ export async function retryStage($: EngineInterface, ctx: Ctx, force: boolean): 
   return startStage($, ctx)
 }
 
-/** Fails a stage whose agent has not answered within the configured time, so it never stays running. */
+/**
+ * Ends a stage whose agent stays silent, so it never stays running: after the stage timeout, or
+ * sooner when the agent was asked for its verdict and has stopped without giving it. An agent the
+ * ask set back to work keeps the whole stage timeout: its tree is not reviewed while it edits it.
+ */
 export async function failStuckStage($: EngineInterface, ctx: Ctx): Promise<void> {
   const feature = await getFeature($)
-  if (feature?.status !== 'running' || feature.running === null) return
-  const now = await $.clock.now()
-  const age = now - Date.parse(feature.running.startedAt)
+  const running = feature?.running ?? null
+  if (feature?.status !== 'running' || running === null) return
   // Define and an implement run in the main conversation go at the person's pace: no timeout.
-  if (feature.stage === 'define' || feature.running.inMain) return
-  if (wasAsked(feature.running) && now - Date.parse(feature.running.askedAt) >= REASK_WAIT_MS) return settleUnread($, ctx, feature)
-  if (age < ctx.settings.stageTimeoutMinutes * 60_000) return
-  await apply($, ctx, { type: 'stageFailed', reason: `no answer after ${ctx.settings.stageTimeoutMinutes} min` })
+  if (feature.stage === 'define' || running.inMain) return
+  const now = await $.clock.now()
+  const isSilent = wasAsked(running) && now - Date.parse(running.askedAt) >= REASK_WAIT_MS
+  if (isSilent && !(await isAtWork($, running.agentId))) return settleUnread($, ctx, feature)
+  if (now - Date.parse(running.startedAt) < ctx.settings.stageTimeoutMinutes * 60_000) return
+  await apply($, ctx, { type: 'stageFailed', token: running.token, reason: `no answer after ${ctx.settings.stageTimeoutMinutes} min` })
 }

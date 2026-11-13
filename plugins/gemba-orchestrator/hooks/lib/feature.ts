@@ -49,6 +49,8 @@ export function parseStories(text: string): ParsedStories {
     const unknown = story.dependsOn.find(dep => !ids.has(dep))
     if (unknown) throw new Error(`${story.id} depends on unknown story ${unknown}`)
   }
+  const stuck = unorderable(stories)
+  if (stuck.length > 0) throw new Error(`stories.json has a dependency cycle: ${stuck.join(', ')} can never start`)
 
   return {
     prefix: typeof raw.prefix === 'string' ? raw.prefix : (stories[0]?.id.split('-')[0] ?? ''),
@@ -56,6 +58,19 @@ export function parseStories(text: string): ParsedStories {
     issue: typeof raw.issue === 'number' ? raw.issue : null,
     stories,
   }
+}
+
+/** The stories no order can reach: the ones in a dependency cycle and the ones waiting on them. */
+function unorderable(stories: readonly Story[]): string[] {
+  const placed = new Set<string>()
+  let left = [...stories]
+  for (let ready = left; ready.length > 0; ) {
+    ready = left.filter(s => s.dependsOn.every(dep => placed.has(dep)))
+    ready.forEach(s => placed.add(s.id))
+    left = left.filter(s => !placed.has(s.id))
+  }
+
+  return left.map(s => s.id)
 }
 
 function parseStory(one: unknown, at: number): Story {
