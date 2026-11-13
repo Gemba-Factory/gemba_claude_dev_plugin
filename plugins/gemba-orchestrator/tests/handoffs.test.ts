@@ -16,9 +16,9 @@ import { DIR, ROOT, STORIES, answer, gembaCommand, tokenOf, verdict, world } fro
 import type { World } from './world'
 
 const NOW = '2026-11-06T09:00:00.000Z'
-const OPTIONS = { now: NOW }
-const LOCAL = { options: { githubSync: false } }
-const MAIN = { options: { githubSync: false, implementMode: 'main' } }
+const OPTIONS = { now: NOW, finalReview: false }
+const LOCAL = { options: { githubSync: false, finalReview: false } }
+const MAIN = { options: { githubSync: false, finalReview: false, implementMode: 'main' } }
 
 function story(id: string, layers: Story['layers'] = ['backend']): Story {
   return { id, title: id, priority: 'Must', dependsOn: [], layers, acceptance: ['AC1'], status: 'todo', holder: null }

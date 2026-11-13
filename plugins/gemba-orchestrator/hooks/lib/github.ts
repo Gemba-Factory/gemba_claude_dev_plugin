@@ -8,12 +8,12 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import type { CheckException, FeatureState, Gate, Stage, StoryStatus, TeamFeature } from '../../types'
+import type { CheckException, FeatureState, Gate, GateReason, PanelState, Stage, StoryStatus, TeamFeature } from '../../types'
 import { isRecord } from './feature'
-import { STAGES } from './machine'
+import { STAGES, WHOLE_FEATURE } from './machine'
 
 export const FEATURE_LABEL = 'gemba:feature'
-const GATES: readonly Gate[] = ['definition', 'plan', 'story']
+const GATES: readonly Gate[] = ['definition', 'plan', 'story', 'panel']
 const STATUSES: readonly StoryStatus[] = ['todo', 'in-progress', 'in-review', 'done', 'blocked']
 const BLOCK = /```gemba-state\s*\n([^\n]*)\n```/g
 const SAFE_REF = /^[\w./-]+$/
@@ -23,6 +23,10 @@ export type RemoteState = {
   rev: number
   stage: Stage
   gate: Gate | null
+  /** Why the gate is open: without it, a story that failed its checks would read as one that passed. */
+  gateReason: GateReason | null
+  /** Where the final review stands, so another session goes on from the same round. */
+  panel: PanelState | null
   branch: string | null
   assignee: string | null
   sessionHost: string | null
@@ -91,6 +95,8 @@ export function toRemote(feature: FeatureState, assignee: string | null, host: s
     rev: feature.rev,
     stage: feature.stage,
     gate: feature.gate,
+    gateReason: feature.gateReason,
+    panel: feature.panel,
     branch: feature.branch,
     assignee,
     sessionHost: host,
@@ -150,6 +156,8 @@ export function parseStateBlock(body: string): RemoteState | null {
       rev: raw.rev as number,
       stage: raw.stage as Stage,
       gate: GATES.includes(raw.gate as Gate) ? (raw.gate as Gate) : null,
+      gateReason: raw.gateReason === 'failed' || raw.gateReason === 'passed' ? raw.gateReason : null,
+      panel: panelOfRemote(raw.panel),
       branch: optionalString(raw.branch),
       assignee: optionalString(raw.assignee),
       sessionHost: optionalString(raw.sessionHost),
@@ -162,6 +170,14 @@ export function parseStateBlock(body: string): RemoteState | null {
   } catch {
     return null
   }
+}
+
+function panelOfRemote(raw: unknown): PanelState | null {
+  if (!isRecord(raw) || !Number.isInteger(raw.round) || (raw.round as number) < 1) return null
+  if (raw.phase !== 'review' && raw.phase !== 'fix') return null
+  const rerun = Array.isArray(raw.rerun) ? raw.rerun.filter((l): l is string => typeof l === 'string' && l.length <= 64) : []
+
+  return { round: raw.round as number, phase: raw.phase, rerun, summary: typeof raw.summary === 'string' ? cell(raw.summary) : null }
 }
 
 function exceptionOf(raw: unknown): CheckException[] {
@@ -177,7 +193,7 @@ function mergeExceptions(local: readonly CheckException[], remote: readonly Chec
   const key = (x: CheckException) => `${x.storyId}|${x.stage}|${x.kind}|${x.at}`
   const seen = new Set(local.map(key))
 
-  return [...local, ...remote.filter(x => ids.has(x.storyId) && !seen.has(key(x)))]
+  return [...local, ...remote.filter(x => (ids.has(x.storyId) || x.storyId === WHOLE_FEATURE) && !seen.has(key(x)))]
 }
 
 function optionalString(value: unknown): string | null {
@@ -200,7 +216,7 @@ export function applyRemote(local: FeatureState, remote: RemoteState): FeatureSt
     status: remote.stories[s.id] ?? s.status,
     holder: remote.holders[s.id] ?? null,
   }))
-  const shipping = remote.stage === 'pr' || remote.stage === 'done'
+  const shipping = remote.stage === 'panel' || remote.stage === 'pr' || remote.stage === 'done'
   const allDone = stories.length > 0 && stories.every(s => s.status === 'done')
   const stage = shipping && !allDone ? local.stage : remote.stage
 
@@ -208,7 +224,8 @@ export function applyRemote(local: FeatureState, remote: RemoteState): FeatureSt
     ...local,
     stage,
     gate: stage === remote.stage ? remote.gate : local.gate,
-    gateReason: null,
+    gateReason: stage === remote.stage ? remote.gateReason : local.gateReason,
+    panel: stage === remote.stage ? (remote.panel ?? local.panel) : local.panel,
     currentStory: remote.currentStory !== null && ids.has(remote.currentStory) ? remote.currentStory : null,
     branch: local.branch ?? remote.branch,
     stories,

@@ -8,7 +8,7 @@ import type { MachineEvent } from '../hooks/lib/machine'
 import { parseResult, stripResult } from '../hooks/lib/prompts'
 
 const NOW = '2026-11-06T09:00:00.000Z'
-const OPTIONS = { now: NOW }
+const OPTIONS = { now: NOW, finalReview: false }
 
 function story(id: string, layers: Story['layers'] = ['backend'], dependsOn: string[] = []): Story {
   return { id, title: id, priority: 'Must', dependsOn, layers, acceptance: ['AC1'], status: 'todo', holder: null }

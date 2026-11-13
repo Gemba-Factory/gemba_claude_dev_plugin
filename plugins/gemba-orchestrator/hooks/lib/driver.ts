@@ -70,7 +70,7 @@ export async function apply($: EngineInterface, ctx: Ctx, event: MachineEvent, n
 async function transitionAndSave($: EngineInterface, ctx: Ctx, event: MachineEvent): Promise<Step> {
   const feature = await getFeature($)
   if (feature === null) return { ok: false, outcome: { ok: false, text: 'No feature is bound. Run `/gemba start <slug>`.', feature } }
-  const result = transition(feature, event, { now: await nowIso($) })
+  const result = transition(feature, event, { now: await nowIso($), finalReview: ctx.settings.finalReview })
   if (result.error !== undefined) return { ok: false, outcome: { ok: false, text: `Refused: ${result.error}.`, feature } }
   const after = { ...result.state, updatedBy: feature.self }
   await save($, ctx, after)

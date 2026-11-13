@@ -5,7 +5,7 @@ import { REASK_DELAY_MS, REASK_WAIT_MS } from '../hooks/lib/stages'
 import { DIR, ROOT, STORIES, answer, answerLast, failFirstStory, gembaCommand, tokenOf, verdict, world } from './world'
 import type { World } from './world'
 
-const LOCAL = { options: { githubSync: false } }
+const LOCAL = { options: { githubSync: false, finalReview: false } }
 /** A report as an agent hands it back when it leaves the verdict line out. */
 const REPORT = `Added POST /api/v1/coupons.\n\n${'- one more line of the report\n'.repeat(12)}`
 

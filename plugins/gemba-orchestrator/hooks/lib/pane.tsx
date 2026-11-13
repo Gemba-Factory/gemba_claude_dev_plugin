@@ -9,7 +9,7 @@ import type { EngineInterface, RenderChildren, RenderInput } from 'claude-code'
 import type { FeatureState, SessionEntry, Stage, Story, TeamFeature } from '../../types'
 import { age, runCommand } from './commands'
 import { makeCtx } from './driver'
-import { MAX_RETRIES, STAGES, activeLayers, isStoryStage, runOrder } from './machine'
+import { MAX_RETRIES, STAGES, activeLayers, isStoryStage, panelOf, runOrder } from './machine'
 import { isStale } from './sessions'
 import { getFeature, getNotice, getSessions, getTeam } from './state'
 import type { Settings } from './state'
@@ -133,6 +133,15 @@ function currentColor(feature: FeatureState): string {
 /** Under the strip, for a story stage: which story, which layer of it, which attempt. */
 function storyLine(ui: Ui, feature: FeatureState) {
   const { Text } = ui
+  if (feature.stage === 'panel') {
+    const panel = panelOf(feature)
+
+    return (
+      <Text dimColor>
+        whole feature · round {panel.round} · {panel.phase === 'fix' ? 'fixing the findings' : 'panel of reviewers'}
+      </Text>
+    )
+  }
   if (!isStoryStage(feature.stage) || feature.currentStory === null) return null
   const layers = activeLayers(feature)
   const layer = feature.stage === 'implement' && layers.length > 0 ? ` · ${layers[feature.layerIdx] ?? layers[0]} (${Math.min(feature.layerIdx + 1, layers.length)}/${layers.length})` : ''
@@ -215,6 +224,9 @@ function statusCard(ui: Ui, feature: FeatureState, act: Act, now: number) {
 function gateHint(feature: FeatureState): string {
   if (feature.gate === 'definition') return 'Read feature.md and stories.json, then approve to plan the architecture.'
   if (feature.gate === 'plan') return 'Read plan.md, then approve to start implementing the stories.'
+  if (feature.gate === 'panel') {
+    return `The final review still has blocking findings after every round (${feature.panel?.summary ?? 'see the report'}). Reject it with a reason for another round of fixes, or accept the feature with them listed in the pull request.`
+  }
   const story = feature.currentStory ?? 'The story'
 
   return feature.gateReason === 'failed'
@@ -226,6 +238,7 @@ function readyHint(feature: FeatureState): string {
   const hints: Partial<Record<Stage, string>> = {
     define: 'Writes the definition and the stories with you, in this conversation.',
     architect: 'Plans the architecture from the stories.',
+    panel: 'Every story is done. A panel of reviewers now reads the whole feature, in this conversation.',
     pr: 'Every story is done. Commit the changes; this then pushes the branch and opens the pull request.',
   }
   if (feature.currentStory !== null) return `Next: ${feature.currentStory}. The stories after it follow on their own.`

@@ -20,7 +20,7 @@ export async function startFeature($: EngineInterface, ctx: Ctx, slug: string): 
   if (bound !== null && bound.slug !== slug && bound.status === 'running') {
     return `This session is running ${bound.stage} of ${bound.slug}; wait for it or /gemba stop first.`
   }
-  const feature = bound?.slug === slug ? bound : await loadOrCreate($, slug, root, dir)
+  const feature = bound?.slug === slug ? bound : await loadOrCreate($, ctx, slug, root, dir)
   const located = await withBranch($, feature)
   const warnings: string[] = []
   const synced = ctx.settings.githubSync ? await connectIssue($, ctx, located, warnings) : located
@@ -37,7 +37,7 @@ export async function startFeature($: EngineInterface, ctx: Ctx, slug: string): 
   return [`Bound to ${slug} (${dir}).`, nextHint(synced), ...warnings].join('\n')
 }
 
-async function loadOrCreate($: EngineInterface, slug: string, root: string, dir: string): Promise<FeatureState> {
+async function loadOrCreate($: EngineInterface, ctx: Ctx, slug: string, root: string, dir: string): Promise<FeatureState> {
   const fresh = newFeature(slug, root, dir, await nowIso($))
   const stored = await $.store.get(storeKey(fresh))
   // Over a fresh state, so a feature stored by an earlier version gets the fields added since.
@@ -51,7 +51,7 @@ async function loadOrCreate($: EngineInterface, slug: string, root: string, dir:
   // Stories without a plan are ready to be planned; with one, the first story not done is next.
   const defined: FeatureState = { ...fresh, prefix: parsed.prefix, title: parsed.title || slug, issue: parsed.issue, stories: parsed.stories, stage: 'architect' }
 
-  return (await $.fs.exists(paths(dir).plan)) ? advanceStory(defined) : defined
+  return (await $.fs.exists(paths(dir).plan)) ? advanceStory(defined, ctx.settings.finalReview) : defined
 }
 
 async function withBranch($: EngineInterface, feature: FeatureState): Promise<FeatureState> {

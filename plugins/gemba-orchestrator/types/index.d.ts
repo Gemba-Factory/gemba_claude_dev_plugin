@@ -4,10 +4,26 @@ export type Stage =
   | 'implement'
   | 'review'
   | 'test'
+  | 'panel'
   | 'pr'
   | 'done'
 
-export type Gate = 'definition' | 'plan' | 'story'
+export type Gate = 'definition' | 'plan' | 'story' | 'panel'
+
+/**
+ * The final review of the whole feature, once every story is done: rounds of a review by the
+ * panel of reviewers, each followed by a fixing run while blocking findings stand.
+ */
+export type PanelState = {
+  /** The review round, from 1. */
+  round: number
+  /** What the stage runs next: the panel of reviewers, or the fixes to what it found. */
+  phase: 'review' | 'fix'
+  /** The lenses whose findings stand: the only ones the next round runs. Empty runs them all. */
+  rerun: string[]
+  /** The last round's outcome in one sentence, for the status and the pull request. */
+  summary: string | null
+}
 
 export type StageStatus = 'idle' | 'running' | 'failed'
 
@@ -43,6 +59,7 @@ export type Running = {
 
 /** A check the flow did not see pass: a story accepted after failing, or a stage marked done by hand. */
 export type CheckException = {
+  /** The story, or `*` for the final review, which is of the whole feature. */
   storyId: string
   stage: Stage
   kind: 'override' | 'manual'
@@ -81,6 +98,8 @@ export type FeatureState = {
   currentStory: string | null
   layerIdx: number
   attempts: number
+  /** Null until the final review starts, and in a state written before it existed. */
+  panel: PanelState | null
   stories: Story[]
   lastVerdict: Verdict | null
   rejectReason: string | null

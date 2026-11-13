@@ -16,7 +16,7 @@ const PANE = {
   },
 } as const
 
-test('the pane shows the stage and the stories in the order they run, and starts the flow, on every surface', { options: { githubSync: false } }, async ($, on) => {
+test('the pane shows the stage and the stories in the order they run, and starts the flow, on every surface', { options: { githubSync: false, finalReview: false } }, async ($, on) => {
   const w = world(on)
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   w.files.set(`${DIR}/stories.json`, JSON.stringify(STORIES))
@@ -39,7 +39,7 @@ test('the pane shows the stage and the stories in the order they run, and starts
   await ui.unmount()
 })
 
-test('the pane asks for a decision only on a story that failed its checks', { options: { githubSync: false } }, async ($, on) => {
+test('the pane asks for a decision only on a story that failed its checks', { options: { githubSync: false, finalReview: false } }, async ($, on) => {
   const w = world(on)
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   w.files.set(`${DIR}/stories.json`, JSON.stringify(STORIES))

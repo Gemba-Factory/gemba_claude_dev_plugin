@@ -8,12 +8,12 @@ match its stack.
 
 | Plugin | Skills | Agents |
 |--------|--------|--------|
-| `gemba-core` | `security-baseline`, `api-design` (the wire contract every stack shares), `implement-story`, plus always-on conventions (git, code hygiene, security) | `architect`, `code-reviewer`, `test-runner` |
+| `gemba-core` | `security-baseline`, `api-design` (the wire contract every stack shares), `implement-story`, the `panel-review` workflow (a feature's final review by ten or more reviewers), plus always-on conventions (git, code hygiene, security) | `architect`, `code-reviewer`, `test-runner` |
 | `gemba-product` | `define-feature` (feature definition, user stories, acceptance criteria, tracker artifact) | |
-| `gemba-dotnet` | `backend-conventions`, `database`, `design-schema`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev` |
-| `gemba-nextjs` | `frontend-conventions`, `ui-feedback`, `new-page`, `modernize-ui`, `setup-i18n` | `frontend-dev` |
-| `gemba-flutter` | `flutter-conventions`, `networking`, `testing`, `flavors`, `new-feature` | `flutter-dev` |
-| `gemba-orchestrator` | `/gemba` command, pane and hooks that drive a feature through define → architect → implement → review → test → PR, story by story in the order they were written, with GitHub Issue status ([details](plugins/gemba-orchestrator/README.md)) | uses the agents above |
+| `gemba-dotnet` | `backend-conventions`, `csharp-quality`, `database`, `design-schema`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev` |
+| `gemba-nextjs` | `frontend-conventions`, `typescript-quality`, `ui-feedback`, `new-page`, `modernize-ui`, `setup-i18n` | `frontend-dev` |
+| `gemba-flutter` | `flutter-conventions`, `dart-quality`, `networking`, `testing`, `flavors`, `new-feature` | `flutter-dev` |
+| `gemba-orchestrator` | `/gemba` command, pane and hooks that drive a feature through define → architect → implement → review → test → final review → PR, story by story in the order they were written, with GitHub Issue status ([details](plugins/gemba-orchestrator/README.md)) | uses the agents above |
 
 Skills are invoked as `/{plugin}:{skill}` and agents addressed as `{plugin}:{agent}`. The three
 stack plugins depend on `gemba-core`. `gemba-orchestrator` depends on `gemba-core` and
@@ -73,6 +73,7 @@ plugins/
     .claude-plugin/plugin.json      # name, version, description
     skills/{skill}/SKILL.md         # skills, invoked as /{plugin}:{skill} or loaded by description
     agents/{agent}.md               # subagents, addressed as {plugin}:{agent}
+    workflows/{name}.js             # workflows, run as /{plugin}:{name} (gemba-core)
     hooks/hooks.json                # hooks (a mod lists its TypeScript module here)
     context/                        # text injected at session start (gemba-core)
     tests/                          # mod tests, run by `claude plugin test` (gemba-orchestrator)

@@ -31,6 +31,10 @@ export const paths = (dir: string) => ({
   /** `who` is the layer an agent implemented, or `main` when the main conversation did the work. */
   implementReport: (storyId: string, who: string, attempt: number) =>
     `${dir}/implement/${storyId}-${who}-${attempt + 1}.md`,
+  /** The final review, by round: what the workflow wrote, the report made from it, what the fixing run answered. */
+  panelResult: (round: number) => `${dir}/reviews/final/result-${round}.json`,
+  panelReport: (round: number) => `${dir}/reviews/final/report-${round}.md`,
+  panelFix: (round: number) => `${dir}/reviews/final/fix-${round}.md`,
 })
 
 /** Parses and validates stories.json; throws an Error naming the first problem. */
@@ -121,8 +125,12 @@ export async function readStoriesIfDefined(
 }
 
 /** A short hash of stories.json, or null when it does not exist: tells a rewritten file from the old one. */
-export async function storiesHash($: EngineInterface, dir: string): Promise<string | null> {
-  const file = paths(dir).stories
+export function storiesHash($: EngineInterface, dir: string): Promise<string | null> {
+  return fileHash($, paths(dir).stories)
+}
+
+/** A short hash of a file, or null when it does not exist. */
+export async function fileHash($: EngineInterface, file: string): Promise<string | null> {
   if (!(await $.fs.exists(file))) return null
   const text = String(await $.fs.read(file))
   let hash = 5381

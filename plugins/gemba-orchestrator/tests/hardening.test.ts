@@ -13,7 +13,7 @@ import { DIR, ROOT, STORIES, failFirstStory, gembaCommand, tokenOf, verdict, wor
 import type { Run, World } from './world'
 
 const NOW = '2026-11-06T09:00:00.000Z'
-const OPTIONS = { now: NOW }
+const OPTIONS = { now: NOW, finalReview: false }
 const started: MachineEvent = { type: 'started', agentId: 'a1' }
 const ok: MachineEvent = { type: 'stageDone', result: { ok: true, summary: 'ok' } }
 const fail: MachineEvent = { type: 'stageDone', result: { ok: false, summary: 'missing test' } }
@@ -198,7 +198,7 @@ async function defined($: Engine, w: World): Promise<void> {
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 'main', reason: 'answer' })
 }
 
-const LOCAL = { options: { githubSync: false } }
+const LOCAL = { options: { githubSync: false, finalReview: false } }
 
 test('5: the plan starts only once stories.json is written, however many turns the definition takes', LOCAL, async ($, on) => {
   const w = world(on)

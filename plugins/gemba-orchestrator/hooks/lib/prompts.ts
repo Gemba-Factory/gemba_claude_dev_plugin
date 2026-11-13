@@ -1,11 +1,12 @@
 // The prompts the orchestrator gives each stage's agent, and the parser for the
 // one-line verdict every agent ends with. Pure.
 
-import type { FeatureState, Layer, Stage, Story } from '../../types'
+import type { FeatureState, Layer, PanelState, Stage, Story } from '../../types'
 import { paths } from './feature'
 import { safeRef } from './github'
 import { runOrder } from './machine'
 import type { StageResult } from './machine'
+import { PANEL_WORKFLOW } from './panel'
 
 const LAYERS: readonly Layer[] = ['backend', 'web', 'mobile']
 export const IMPLEMENT_SKILL = 'gemba-core:implement-story'
@@ -143,14 +144,57 @@ export function reviewPrompt(feature: FeatureState, story: Story, token: string)
 
 export function testPrompt(feature: FeatureState, story: Story, token: string): string {
   return [
-    `Run the tests affected by story ${story.id} "${story.title}" of the feature ${feature.slug}.`,
+    `Run the tests affected by story ${story.id} "${story.title}" of the feature ${feature.slug}, and the static checks (build warnings, linter, analyzer) of the layers it touches.`,
     VERDICT_FIRST,
     diffHint(feature),
     `Map the results to the acceptance criteria in ${feature.dir}/stories.json.`,
-    'Set "ok" to false when a test fails or an acceptance criterion has no test.',
+    'Set "ok" to false when a test fails, an acceptance criterion has no test, or a static check reports a problem in a file the story changed.',
     '',
     contract('test', token),
     LAYERS_ON_FAILURE,
+  ].join('\n')
+}
+
+/**
+ * What the main conversation is asked for a round of the final review: to run the workflow and
+ * nothing more. The orchestrator reads the result file the workflow writes.
+ */
+export function panelPrompt(feature: FeatureState, panel: PanelState, reviewers: number): string {
+  const out = paths(feature.dir).panelResult(panel.round)
+  const layers = LAYERS.filter(l => feature.stories.some(s => s.layers.includes(l)))
+  const only = panel.rerun.length > 0 ? { only: panel.rerun } : {}
+  const args = { dir: feature.dir, base: safeRef(feature.baseRef), layers, min: reviewers, out, ...only }
+  const scope = panel.rerun.length > 0 ? 'Only the lenses whose findings stood after the last round run again, with the regression lens.' : `${reviewers} or more independent reviewers each read the whole feature diff through one lens.`
+
+  return [
+    `Run round ${panel.round} of the final review of the feature "${feature.title}" (${feature.slug}).`,
+    `Start the saved workflow /${PANEL_WORKFLOW} with the Workflow tool, and give it exactly these args as a JSON object:`,
+    JSON.stringify(args),
+    `${scope} Every blocking finding is checked by a verifier, and the result is written to ${out}.`,
+    'Do not review the code yourself and do not fix anything the review finds: the orchestrator reads the result file and decides what follows.',
+    `When the workflow has completed, check that ${out} exists. If it does not, write the "result" object the workflow returned to that file as JSON, unchanged. Then say in one sentence that the round is done.`,
+  ].join('\n')
+}
+
+/** Asked once when the result file cannot be read: the conversation still holds what the workflow returned. */
+export function panelRewritePrompt(file: string, reason: string): string {
+  return `The final review's result file ${file} cannot be read: ${reason}. Write the "result" object the workflow returned to that file again as JSON, unchanged and complete, then say in one sentence that it is written.`
+}
+
+/** The fixing run after a round with findings, in the main conversation, across every layer. */
+export function panelFixPrompt(feature: FeatureState, panel: PanelState, token: string): string {
+  const report = paths(feature.dir).panelReport(panel.round)
+
+  return [
+    `Round ${panel.round} of the final review of the feature ${feature.slug} left blocking findings. Fix them in this conversation, without an implementation subagent.`,
+    `Read ${report} first: its "To fix" section lists each finding with its file and line, the rule or the failure scenario, and a suggested fix.`,
+    `Load the ${IMPLEMENT_SKILL} skill and the stack skills of the files you touch, and follow them. Fix every finding of that section. Leave the warnings and notes, unless one is a one-line change in a file you are already editing.`,
+    'When you judge a finding wrong after reading the code, do not change the code for it: say so in your report, with what you read.',
+    'Do not commit; leave the changes in the working tree. Run the checks of each layer you touched.',
+    ...feedback(feature),
+    '',
+    contract('panel', token, '', 'When the findings are fixed, or you cannot finish, end that answer with exactly one final line, and nothing after it:'),
+    'Before that line, list each finding by its id with what you changed; the orchestrator saves it for the next round.',
   ].join('\n')
 }
 
