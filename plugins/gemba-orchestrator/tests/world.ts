@@ -3,6 +3,7 @@
 // Each hook here stands for the engine.
 
 import { mock } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 export const ROOT = '/repo'
@@ -18,6 +19,8 @@ export type World = {
   prompts: string[]
   sent: { to: string; text: string }[]
   logs: string[]
+  /** Where an agent's loop stands, by agent id; one not named here has `completed`. */
+  agentStatus: Map<string, string>
   clock: ReturnType<typeof mock.clock>
 }
 
@@ -32,7 +35,7 @@ export type WorldOptions = {
 }
 
 export function world(on: On, options: WorldOptions = {}): World {
-  const w: World = { files: new Map(), runs: [], spawns: [], prompts: [], sent: [], logs: [], clock: mock.clock(on, { now: NOW }) }
+  const w: World = { files: new Map(), runs: [], spawns: [], prompts: [], sent: [], logs: [], agentStatus: new Map(), clock: mock.clock(on, { now: NOW }) }
   mock.store(on, options.store)
   engine(on)
   session(on, options.sessionId ?? 'session-1')
@@ -114,6 +117,12 @@ function agents(on: On, w: World, options: WorldOptions): void {
 
     return { model: 'sonnet', agentId: `agent-${w.spawns.length}` }
   })
+  // The kit hands a plugin's spawn no agent id, so the list is how the mod can tell its own agents.
+  on('agent.list', () => {
+    const agents = w.spawns.map((s, at) => ({ id: `agent-${at + 1}`, type: s.subagentType, spawnedBy: 'gemba-orchestrator', description: '', status: w.agentStatus.get(`agent-${at + 1}`) ?? 'completed' }))
+
+    return { value: agents as never }
+  })
   on('command.run', (_, e) => {
     w.prompts.push(`/${e.command} ${e.args}`)
 
@@ -149,6 +158,25 @@ export function tokenOf(w: World, spawn: number): string {
 
 export function verdict(stage: string, ok: boolean, run: string, extra = ''): string {
   return `Work done.\n\nGEMBA_RESULT: {"run":"${run}","stage":"${stage}","ok":${ok},"summary":"${stage} ${ok ? 'passed' : 'failed'}"${extra}}`
+}
+
+/** A subagent's turn ending with this answer. */
+export async function answer($: Engine, agentId: string, text: string): Promise<void> {
+  await $.turn.complete({ answer: text, agentId, durationMs: 1, isAborted: false, turnId: `t-${agentId}`, reason: 'answer' })
+}
+
+/** The agent started last answers with its verdict: an implementer or the architect passes, a check does as told. */
+export async function answerLast($: Engine, w: World, checksPass = true): Promise<void> {
+  const at = w.spawns.length - 1
+  const type = w.spawns[at]?.subagentType ?? ''
+  const stage = type.endsWith('architect') ? 'architect' : type.endsWith('code-reviewer') ? 'review' : type.endsWith('test-runner') ? 'test' : 'implement'
+  await answer($, `agent-${at + 1}`, verdict(stage, stage === 'review' || stage === 'test' ? checksPass : true, tokenOf(w, at)))
+}
+
+/** From a running architect to the one gate left: DEMO-01 fails its review on every attempt. */
+export async function failFirstStory($: Engine, w: World): Promise<void> {
+  // The plan, then three attempts of two layers and a review each.
+  for (let answered = 0; answered < 10; answered++) await answerLast($, w, false)
 }
 
 /** A /gemba command as the person types it. */

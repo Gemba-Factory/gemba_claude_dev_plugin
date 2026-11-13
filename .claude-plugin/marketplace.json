@@ -33,7 +33,7 @@
     {
       "name": "gemba-orchestrator",
       "source": "./plugins/gemba-orchestrator",
-      "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, human gates, and GitHub Issue status"
+      "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, story by story in the order they were written, and GitHub Issue status"
     }
   ]
 }

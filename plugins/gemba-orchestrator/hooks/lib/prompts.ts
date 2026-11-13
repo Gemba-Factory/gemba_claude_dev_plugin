@@ -4,6 +4,7 @@
 import type { FeatureState, Layer, Stage, Story } from '../../types'
 import { paths } from './feature'
 import { safeRef } from './github'
+import { runOrder } from './machine'
 import type { StageResult } from './machine'
 
 const LAYERS: readonly Layer[] = ['backend', 'web', 'mobile']
@@ -21,7 +22,16 @@ export const STAGE_AGENTS: Partial<Readonly<Record<Stage, string>>> = {
   test: 'gemba-core:test-runner',
 }
 
-const RESULT_LINE = /^\s*GEMBA_RESULT:\s*(\{.*\})\s*$/
+// The verdict wherever it sits on its line: agents wrap it in backticks, bold or a list item.
+const RESULT_LINE = /GEMBA_RESULT\W{0,6}(\{.*\})/
+
+/**
+ * Said at the top of an agent's prompt: after a long piece of work the report takes over, and
+ * the line asked for only at the end of the prompt is the first thing left out.
+ */
+const VERDICT_FIRST =
+  'Your final message, the one handed back to the orchestrator, must end with the `GEMBA_RESULT:` line given at the end of this prompt. ' +
+  'The orchestrator reads that line to continue: a report without it leaves the stage unfinished, whatever the work done.'
 
 function contract(stage: Stage, token: string, extra = '', lead = 'End your answer with exactly one final line, and nothing after it:'): string {
   return [
@@ -61,21 +71,26 @@ export function defineArgs(feature: FeatureState): string {
 }
 
 export function architectPrompt(feature: FeatureState, token: string): string {
+  const order = runOrder(feature.stories).map(s => s.id).join(', ')
+
   return [
     `Plan the architecture of the feature "${feature.title}" (${feature.slug}).`,
+    VERDICT_FIRST,
     `Read the definition in ${feature.dir}/feature.md and the stories with their acceptance criteria in ${feature.dir}/stories.json.`,
-    'Produce your plan in your usual template. In "Implementation order", key every step by story ID and cover every story.',
+    `The stories are implemented in this order, the order of stories.json with a story waiting only for the ones it depends on: ${order}.`,
+    'Produce your plan in your usual template. In "Implementation order", key every step by story ID, cover every story and keep that order.',
+    'The order is not yours to change: when a story needs another one first, name the missing dependency under "Open questions".',
     `Do not write any file: the orchestrator saves your answer as ${feature.dir}/plan.md.`,
     ...feedback(feature),
     '',
-    contract('architect', token, ',"order":["<story ID>", "..."]'),
-    'List every story ID in "order", in the order they should be implemented.',
+    contract('architect', token),
   ].join('\n')
 }
 
 export function implementPrompt(feature: FeatureState, story: Story, layer: Layer, token: string): string {
   return [
     `Implement story ${story.id} "${story.title}" of the feature ${feature.slug}, ${layer} layer only.`,
+    VERDICT_FIRST,
     `Follow the ${IMPLEMENT_SKILL} skill. Read the plan in ${feature.dir}/plan.md and the story in ${feature.dir}/stories.json.`,
     implementReports(feature, story),
     'Acceptance criteria:',
@@ -115,6 +130,7 @@ export function mainImplementPrompt(feature: FeatureState, story: Story, layers:
 export function reviewPrompt(feature: FeatureState, story: Story, token: string): string {
   return [
     `Review the changes made for story ${story.id} "${story.title}" of the feature ${feature.slug}.`,
+    VERDICT_FIRST,
     diffHint(feature),
     `Check them against the plan in ${feature.dir}/plan.md, the story's acceptance criteria in ${feature.dir}/stories.json and the conventions.`,
     implementReports(feature, story),
@@ -128,6 +144,7 @@ export function reviewPrompt(feature: FeatureState, story: Story, token: string)
 export function testPrompt(feature: FeatureState, story: Story, token: string): string {
   return [
     `Run the tests affected by story ${story.id} "${story.title}" of the feature ${feature.slug}.`,
+    VERDICT_FIRST,
     diffHint(feature),
     `Map the results to the acceptance criteria in ${feature.dir}/stories.json.`,
     'Set "ok" to false when a test fails or an acceptance criterion has no test.',
@@ -143,13 +160,27 @@ function diffHint(feature: FeatureState): string {
   return `See the changes with \`git diff "$(git merge-base HEAD '${base}')"\` and \`git status --short\` (untracked files are new).`
 }
 
-/** The last line of an answer that starts with GEMBA_RESULT:, well-formed or not. */
+/**
+ * What an agent that left the verdict line out, or wrote one that cannot be read, is sent:
+ * its report is already kept, so only the line is asked for.
+ */
+export function reaskPrompt(stage: Stage, token: string): string {
+  const lead =
+    'Your report was received, but it does not end with a readable GEMBA_RESULT line, so the orchestrator cannot continue. ' +
+    'If the work is finished, do not redo it or repeat the report: reply with this one line and nothing else, filled in for the work you reported. ' +
+    'If it is not finished, finish it and end your report with the line:'
+  const layers = stage === 'review' || stage === 'test' ? [LAYERS_ON_FAILURE] : []
+
+  return [contract(stage, token, '', lead), 'Keep it on a single line of valid JSON, with no backticks around it.', ...layers].join('\n')
+}
+
+/** The last line of an answer that carries a GEMBA_RESULT object, well-formed or not. */
 export function resultLine(answer: string): string | null {
   return (
     answer
       .split(/\r?\n/)
       .reverse()
-      .find(l => /^\s*GEMBA_RESULT:/.test(l)) ?? null
+      .find(l => RESULT_LINE.test(l)) ?? null
   )
 }
 
@@ -160,15 +191,13 @@ export function parseResult(answer: string): StageResult | null {
   try {
     const raw: unknown = JSON.parse(json)
     if (typeof raw !== 'object' || raw === null) return null
-    const { ok, summary, order, run, stage, layers } = raw as Record<string, unknown>
+    const { ok, summary, run, stage, layers } = raw as Record<string, unknown>
     if (typeof ok !== 'boolean') return null
-    const ids = Array.isArray(order) ? order.filter((o): o is string => typeof o === 'string') : undefined
     const redo = Array.isArray(layers) ? LAYERS.filter(l => layers.includes(l)) : []
 
     return {
       ok,
       summary: typeof summary === 'string' ? summary.slice(0, 500) : '',
-      ...(ids ? { order: ids } : {}),
       ...(typeof run === 'string' ? { run } : {}),
       ...(typeof stage === 'string' ? { stage } : {}),
       ...(redo.length > 0 ? { layers: redo } : {}),

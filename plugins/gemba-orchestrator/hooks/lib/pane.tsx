@@ -9,7 +9,7 @@ import type { EngineInterface, RenderChildren, RenderInput } from 'claude-code'
 import type { FeatureState, SessionEntry, Stage, Story, TeamFeature } from '../../types'
 import { age, runCommand } from './commands'
 import { makeCtx } from './driver'
-import { MAX_RETRIES, STAGES, activeLayers, isStoryStage } from './machine'
+import { MAX_RETRIES, STAGES, activeLayers, isStoryStage, runOrder } from './machine'
 import { isStale } from './sessions'
 import { getFeature, getNotice, getSessions, getTeam } from './state'
 import type { Settings } from './state'
@@ -226,9 +226,9 @@ function readyHint(feature: FeatureState): string {
   const hints: Partial<Record<Stage, string>> = {
     define: 'Writes the definition and the stories with you, in this conversation.',
     architect: 'Plans the architecture from the stories.',
-    pr: 'Pushes the branch and opens the pull request.',
+    pr: 'Every story is done. Commit the changes; this then pushes the branch and opens the pull request.',
   }
-  if (feature.currentStory !== null) return `Next: ${feature.currentStory}.`
+  if (feature.currentStory !== null) return `Next: ${feature.currentStory}. The stories after it follow on their own.`
 
   return hints[feature.stage] ?? 'Picks the next story that is ready.'
 }
@@ -239,12 +239,7 @@ function storiesBlock(ui: Ui, feature: FeatureState) {
   if (feature.stories.length === 0) return null
   const done = feature.stories.filter(s => s.status === 'done').length
   const filled = Math.round((done / feature.stories.length) * BAR_WIDTH)
-  const rank = (id: string) => {
-    const at = feature.order.indexOf(id)
-
-    return at === -1 ? feature.order.length : at
-  }
-  const stories = [...feature.stories].sort((a, b) => rank(a.id) - rank(b.id))
+  const stories = runOrder(feature.stories)
 
   return (
     <Box flexDirection="column">
@@ -256,12 +251,12 @@ function storiesBlock(ui: Ui, feature: FeatureState) {
           {done}/{feature.stories.length} done
         </Text>
       </Box>
-      {stories.map(s => storyRow(ui, s, s.id === feature.currentStory))}
+      {stories.map((s, at) => storyRow(ui, s, at + 1, s.id === feature.currentStory))}
     </Box>
   )
 }
 
-function storyRow(ui: Ui, story: Story, isCurrent: boolean) {
+function storyRow(ui: Ui, story: Story, position: number, isCurrent: boolean) {
   const { Box, Text } = ui
   const mark = STORY_MARK[story.status]
   const tail = [mark.label, story.holder ? `held by ${story.holder}` : ''].filter(Boolean).join(' · ')
@@ -270,7 +265,7 @@ function storyRow(ui: Ui, story: Story, isCurrent: boolean) {
     <Box flexDirection="row" columnGap={1}>
       <Text color={mark.color}>{mark.glyph}</Text>
       <Text bold={isCurrent} dimColor={story.status === 'done'} wrap="truncate-end">
-        {story.id} {story.title}
+        {position}. {story.id} {story.title}
         {tail ? ` · ${tail}` : ''}
       </Text>
     </Box>

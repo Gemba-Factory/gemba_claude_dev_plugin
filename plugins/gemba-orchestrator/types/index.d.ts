@@ -37,6 +37,8 @@ export type Running = {
   baseline: string | null
   /** Implement only: the main conversation does the work, and its answer carries the verdict. */
   inMain: boolean
+  /** When the agent was asked again for a verdict line its answer left out; null until then. */
+  askedAt: string | null
 }
 
 /** A check the flow did not see pass: a story accepted after failing, or a stage marked done by hand. */
@@ -49,7 +51,10 @@ export type CheckException = {
   at: string
 }
 
-/** Why the story gate is open: the checks passed, or they failed after every retry. */
+/**
+ * Why the story gate is open. Only `failed` opens it now: the checks failed after every retry.
+ * `passed` is read from a state written while a passed story still waited for an approval.
+ */
 export type GateReason = 'passed' | 'failed'
 
 export type Verdict = {
@@ -76,7 +81,6 @@ export type FeatureState = {
   currentStory: string | null
   layerIdx: number
   attempts: number
-  order: string[]
   stories: Story[]
   lastVerdict: Verdict | null
   rejectReason: string | null

@@ -10,13 +10,13 @@ import { applyRemote, formatBody, parseStateBlock, toRemote } from '../hooks/lib
 import { activeLayers, newFeature, transition } from '../hooks/lib/machine'
 import type { MachineEvent } from '../hooks/lib/machine'
 import { parseResult } from '../hooks/lib/prompts'
-import { prBody } from '../hooks/lib/stages'
+import { REASK_DELAY_MS, prBody } from '../hooks/lib/stages'
 import { settingsFrom } from '../hooks/lib/state'
-import { DIR, ROOT, STORIES, gembaCommand, tokenOf, verdict, world } from './world'
+import { DIR, ROOT, STORIES, answer, gembaCommand, tokenOf, verdict, world } from './world'
 import type { World } from './world'
 
 const NOW = '2026-11-06T09:00:00.000Z'
-const GATED = { perStoryGate: true, now: NOW }
+const OPTIONS = { now: NOW }
 const LOCAL = { options: { githubSync: false } }
 const MAIN = { options: { githubSync: false, implementMode: 'main' } }
 
@@ -26,7 +26,7 @@ function story(id: string, layers: Story['layers'] = ['backend']): Story {
 
 function run(state: FeatureState, events: MachineEvent[]): FeatureState {
   return events.reduce((s, e) => {
-    const t = transition(s, e, GATED)
+    const t = transition(s, e, OPTIONS)
     if (t.error !== undefined) throw new Error(`${e.type}: ${t.error}`)
 
     return t.state
@@ -41,10 +41,8 @@ const fail = (layers?: Story['layers']): MachineEvent => ({ type: 'stageDone', r
 function implementing(stories: Story[]): FeatureState {
   return run({ ...newFeature('demo', '/r', '/r/d', NOW), self: 'me' }, [
     { type: 'defined', prefix: 'DEMO', title: 'Demo', stories },
-    { type: 'approve' },
     started,
     ok,
-    { type: 'approve' },
   ])
 }
 
@@ -125,15 +123,11 @@ async function gemba($: Engine, args: string): Promise<string> {
   return (await $.command.run(gembaCommand(args))).text ?? ''
 }
 
-async function answer($: Engine, agentId: string, text: string): Promise<void> {
-  await $.turn.complete({ answer: text, agentId, durationMs: 1, isAborted: false, turnId: `t-${agentId}`, reason: 'answer' })
-}
-
 async function mainTurn($: Engine, text = 'ok'): Promise<void> {
   await $.turn.complete({ answer: text, durationMs: 1, isAborted: false, turnId: 'main', reason: 'answer' })
 }
 
-/** Defined, planned and approved: the next `/gemba next` implements DEMO-01 (backend, then mobile). */
+/** Defined and planned: DEMO-01 (backend, then mobile) is being implemented, by agent-2 or the conversation. */
 async function planned($: Engine, w: World): Promise<void> {
   await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
   await gemba($, 'start demo')
@@ -141,10 +135,7 @@ async function planned($: Engine, w: World): Promise<void> {
   await w.clock.advance(100)
   w.files.set(`${DIR}/stories.json`, JSON.stringify(STORIES))
   await mainTurn($)
-  await gemba($, 'approve')
-  await gemba($, 'next')
   await answer($, 'agent-1', verdict('architect', true, tokenOf(w, 0)))
-  await gemba($, 'approve')
 }
 
 function tokenIn(prompt: string | undefined): string {
@@ -154,7 +145,6 @@ function tokenIn(prompt: string | undefined): string {
 test('each implement report is saved, the reviewer is pointed at them, and a retry gets the report and only its layer', LOCAL, async ($, on) => {
   const w = world(on)
   await planned($, w)
-  await gemba($, 'next')
   await answer($, 'agent-2', `Added POST /api/v1/coupons.\n\n${verdict('implement', true, tokenOf(w, 1))}`)
   expect(w.files.get(`${DIR}/implement/DEMO-01-backend-1.md`)).toContain('Added POST /api/v1/coupons.')
   expect(w.spawns[2]?.prompt).toContain(`${DIR}/implement/DEMO-01-*-1.md`)
@@ -173,7 +163,7 @@ test('with implementMode main, the conversation implements the story and its ans
   const w = world(on)
   await planned($, w)
 
-  expect(await gemba($, 'next')).toContain('in this conversation')
+  expect(await gemba($, 'status')).toContain('stage implement (DEMO-01), running')
   await w.clock.advance(100)
   const prompt = w.prompts.at(-1)
   expect(prompt).toContain('gemba-core:implement-story')
@@ -187,10 +177,25 @@ test('with implementMode main, the conversation implements the story and its ans
   expect(w.files.get(`${DIR}/implement/DEMO-01-main-1.md`)).toContain('Both layers are in.')
 })
 
+test('with implementMode main, a verdict line that cannot be read is asked for again in the conversation', MAIN, async ($, on) => {
+  const w = world(on)
+  await planned($, w)
+  await w.clock.advance(100)
+  const token = tokenIn(w.prompts.at(-1))
+
+  await mainTurn($, `Both layers are in.\nGEMBA_RESULT: {"run":"${token}","stage":"implement","ok":true,"summary":"two "layers" done"}`)
+  await w.clock.advance(REASK_DELAY_MS + 100)
+  expect(w.prompts.at(-1)).toContain('does not end with a readable GEMBA_RESULT line')
+  expect(w.spawns).toHaveLength(1)
+
+  await mainTurn($, verdict('implement', true, token).split('\n').at(-1))
+  expect(w.spawns[1]?.subagentType).toBe('gemba-core:code-reviewer')
+  expect(w.files.get(`${DIR}/implement/DEMO-01-main-1.md`)).toContain('Both layers are in.')
+})
+
 test('a layer whose agent cannot start is implemented in the conversation instead of failing the stage', LOCAL, async ($, on) => {
   const w = world(on, { denyAgents: ['gemba-flutter:flutter-dev'] })
   await planned($, w)
-  await gemba($, 'next')
   await answer($, 'agent-2', verdict('implement', true, tokenOf(w, 1)))
   await w.clock.advance(100)
 

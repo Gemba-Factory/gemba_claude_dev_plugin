@@ -13,7 +13,7 @@ match its stack.
 | `gemba-dotnet` | `backend-conventions`, `database`, `design-schema`, `new-api-endpoint`, `new-entity`, `check-tenant-isolation`, `add-audit-logging` | `backend-dev` |
 | `gemba-nextjs` | `frontend-conventions`, `ui-feedback`, `new-page`, `modernize-ui`, `setup-i18n` | `frontend-dev` |
 | `gemba-flutter` | `flutter-conventions`, `networking`, `testing`, `flavors`, `new-feature` | `flutter-dev` |
-| `gemba-orchestrator` | `/gemba` command, pane and hooks that drive a feature through define → architect → implement → review → test → PR, with human gates and GitHub Issue status ([details](plugins/gemba-orchestrator/README.md)) | uses the agents above |
+| `gemba-orchestrator` | `/gemba` command, pane and hooks that drive a feature through define → architect → implement → review → test → PR, story by story in the order they were written, with GitHub Issue status ([details](plugins/gemba-orchestrator/README.md)) | uses the agents above |
 
 Skills are invoked as `/{plugin}:{skill}` and agents addressed as `{plugin}:{agent}`. The three
 stack plugins depend on `gemba-core`. `gemba-orchestrator` depends on `gemba-core` and
@@ -90,7 +90,7 @@ A subagent is worth its cold start when its context should be separate on purpos
 - `code-reviewer` and `test-runner` judge code they did not write, and their output is thrown
   away after the verdict. They are limited to read-only tools plus Bash; "do not modify files" is
   an instruction to them, not something the tools enforce.
-- `architect` reads widely and returns one gated file.
+- `architect` reads widely and returns one file, the plan.
 - The three stack agents exist for parallel or isolated implementation. The orchestrator can
   also implement a story in the main conversation (`implementMode`), which keeps the plan, the
   earlier layers and the user's corrections in one context.

@@ -15,7 +15,7 @@ export const PANE = 'gemba'
 const featureAtom = atom(
   { plugin: 'gemba-orchestrator', key: 'feature' } as const,
   null as FeatureState | null,
-  { shape: 'feature-3' },
+  { shape: 'feature-4' },
 )
 
 const sessionsAtom = atom(
@@ -33,7 +33,6 @@ const paneOpenAtom = atom({ plugin: 'gemba-orchestrator', key: 'isPaneOpen' } as
 const noticeAtom = atom({ plugin: 'gemba-orchestrator', key: 'notice' } as const, null as string | null)
 
 export type Settings = {
-  perStoryGate: boolean
   githubSync: boolean
   syncMinutes: number
   stageTimeoutMinutes: number
@@ -46,7 +45,6 @@ const DEFAULT_FEATURES_DIR = 'docs/features'
 
 export function settingsFrom(options: Readonly<Record<string, unknown>>): Settings {
   return {
-    perStoryGate: options.perStoryGate !== false,
     githubSync: options.githubSync !== false,
     syncMinutes: atLeast(options.syncMinutes, 1, 2),
     stageTimeoutMinutes: atLeast(options.stageTimeoutMinutes, 5, 120),

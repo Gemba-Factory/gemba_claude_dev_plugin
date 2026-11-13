@@ -8,7 +8,7 @@ import { startFeature } from './bind'
 import { apply, publish, pushToIssue, save, summary } from './driver'
 import type { Ctx } from './driver'
 import { listTeam, readIssue } from './github'
-import { STAGES } from './machine'
+import { STAGES, runOrder } from './machine'
 import { isStale, listPeers, refreshPeers, writeEntry } from './sessions'
 import { retryStage, startStage } from './stages'
 import { PANE, getFeature, getNotice, getPaneOpen, setFeature, setPaneOpen, setTeam } from './state'
@@ -16,9 +16,9 @@ import { PANE, getFeature, getNotice, getPaneOpen, setFeature, setPaneOpen, setT
 export const HELP = [
   '/gemba start <slug>         bind this session to a feature (creates docs/features/<slug>/)',
   '/gemba status               stage, gate, stories, branch and other sessions',
-  '/gemba next [--retry]       run the next stage, or rerun a failed one (--force: a running one)',
-  '/gemba approve [note]       clear the pending gate (--override: accept a story that failed its checks)',
-  '/gemba reject <reason>      send the stage back with a reason',
+  '/gemba next [--retry]       run the flow from the current stage, or rerun a failed one (--force: a running one)',
+  '/gemba approve --override   accept a story that failed its checks after every retry, with a note',
+  '/gemba reject <reason>      send such a story back to implement with a reason',
   '/gemba done [summary]       mark the current stage done by hand',
   '/gemba fail <reason>        mark the current stage failed by hand',
   '/gemba story <id> claim     hold a story for this session (release frees it)',
@@ -33,6 +33,9 @@ export async function runCommand($: EngineInterface, ctx: Ctx, args: string): Pr
   const tail = args.trim().slice(sub.length).trim()
   switch (sub) {
     case 'start':
+      // Anything after the slug would be dropped unread: say so instead of binding as if it was heard.
+      if (rest.length > 1) return `Usage: /gemba start <slug>. Only the slug is read; "${rest.slice(1).join(' ')}" was not. Nothing was started.`
+
       return startFeature($, ctx, rest[0] ?? '')
     case 'status':
       return status($, ctx)
@@ -80,7 +83,7 @@ async function status($: EngineInterface, ctx: Ctx): Promise<string> {
     summary(feature),
     `Stages: ${stageStrip(feature)}`,
     `Branch: ${feature.branch ?? '-'}${feature.issue === null ? '' : ` · Issue #${feature.issue}`}`,
-    ...feature.stories.map(s => `  ${s.id} ${s.status.padEnd(11)} ${s.title}${s.holder ? ` (${s.holder})` : ''}`),
+    ...runOrder(feature.stories).map((s, at) => `  ${String(at + 1).padStart(2)}. ${s.id} ${s.status.padEnd(11)} ${s.title}${s.holder ? ` (${s.holder})` : ''}`),
     ...(feature.lastVerdict ? [`Last: ${feature.lastVerdict.stage} ${feature.lastVerdict.ok ? 'ok' : 'failed'}: ${feature.lastVerdict.summary}`] : []),
     ...feature.exceptions.map(x => `Not verified: ${x.storyId} ${x.kind === 'override' ? `accepted with a failed ${x.stage}` : `${x.stage} marked done by hand`}`),
     ...(notice ? [`Note: ${notice}`] : []),

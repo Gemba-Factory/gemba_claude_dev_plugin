@@ -1,8 +1,10 @@
 # gemba-orchestrator
 
 A Claude Code mod that drives one feature through **define → architect → implement → review →
-test → PR**. It uses the agents the other Gemba plugins ship, and it stops at three human gates:
-after the definition, after the architecture plan, and after each story.
+test → PR**. It uses the agents the other Gemba plugins ship. The decisions are taken while the
+stories are written: once `stories.json` exists, the plan and every story follow on their own, in
+the order of that file. The flow stops by itself in two places only: at a story that failed its
+checks after every retry, and before the pull request.
 
 ## Install
 
@@ -33,11 +35,11 @@ after the definition, after the architecture plan, and after each story.
 
 | Command | What it does |
 | --- | --- |
-| `/gemba start <slug>` | Binds the session to a feature: creates or loads `docs/features/<slug>/` and its Issue, then opens the pane |
-| `/gemba status` | Shows the stage, gate, stories, branch and the other sessions on this repo |
-| `/gemba next` | Runs the next stage; `--retry` reruns a failed one, `--retry --force` one that is still running |
-| `/gemba approve [note]` | Clears the pending gate and records who approved it on the Issue; `--override` accepts a story that failed its checks after every retry, and the pull request says so |
-| `/gemba reject <reason>` | Sends the stage back; the next run gets the reason in its prompt |
+| `/gemba start <slug>` | Binds the session to a feature: creates or loads `docs/features/<slug>/` and its Issue, then opens the pane. It reads the slug only; anything after it is refused |
+| `/gemba status` | Shows the stage, the stories numbered in the order they run, the branch and the other sessions on this repo |
+| `/gemba next` | Runs the flow from the current stage: the stages after it follow on their own. `--retry` reruns a failed stage, `--retry --force` one that is still running |
+| `/gemba approve --override [note]` | Accepts a story that failed its checks after every retry; the pull request says so |
+| `/gemba reject <reason>` | Sends such a story back to implement; the next run gets the reason in its prompt |
 | `/gemba done [summary]` / `fail <reason>` | Marks the current stage by hand, for work done outside the flow; a review or test marked done this way is listed in the pull request as not verified |
 | `/gemba story <id> claim\|release` | Holds a story for this session; refused while another session holds it |
 | `/gemba sessions` | Lists the sessions on this machine and the team's open features |
@@ -50,7 +52,8 @@ Every command answers in text, so the flow also works where no pane is drawn (cl
 ## How a stage runs
 
 - **Define** runs `/gemba-product:define-feature <slug>` in the main conversation, because it asks
-  you questions. The definition gate opens once `stories.json` is valid.
+  you questions. This is where the decisions are taken: once `stories.json` is valid, the
+  architect starts, and nothing asks for an approval after it.
 - **Architect, implement, review and test** spawn `gemba-core:architect`, the layer agents
   (`backend` → `gemba-dotnet:backend-dev`, `web` → `gemba-nextjs:frontend-dev`, `mobile` →
   `gemba-flutter:flutter-dev`), `gemba-core:code-reviewer` and `gemba-core:test-runner`. Each
@@ -58,27 +61,50 @@ Every command answers in text, so the flow also works where no pane is drawn (cl
   stage by agent id, or by the run token in that line, and writes `plan.md` or the report.
 - Each implement answer is saved under `implement/`. The next layer's agent and the reviewer are
   pointed at those reports, so what one layer built reaches the next.
-- Implement, review and test chain on their own within a story. A failed review or test goes back
-  to implement up to two times. The retry is pointed at the saved report with every finding, and
-  redoes only the layers the verdict names (all of them when it names none). Then it stops at the
-  story gate, where only `/gemba approve --override` accepts it.
+- Implement, review and test chain on their own within a story, and a story that passed is
+  followed by the next one. A failed review or test goes back to implement up to two times. The
+  retry is pointed at the saved report with every finding, and redoes only the layers the verdict
+  names (all of them when it names none). After that the flow stops at the story gate: the one
+  gate there is. `/gemba approve --override` accepts the story as it is, `/gemba reject <reason>`
+  sends it back to implement.
 - With `implementMode` set to `main`, the story is implemented in the main conversation with the
   `gemba-core:implement-story` skill and the stack skills, in one run for all its layers. The
   stage ends with the answer that carries the `GEMBA_RESULT` line; turns before it are ordinary
   conversation, and no timeout applies. Review and test stay subagents. The same path is taken
   for a story with no layer and for a layer whose agent cannot start, for example when its stack
   plugin is not installed.
-- Stories run in plan order once their dependencies are done, skipping stories another session
-  holds. When none is ready, the feature waits and `/gemba next` says who holds what.
-- **PR** runs only when every story is done. It pushes the feature branch and opens the pull
-  request with `gh pr create`, once the working tree is committed. The description lists the
-  stories that passed review and test, and separately every story accepted with `--override` or
-  with a stage marked done by hand.
+- Stories run in the order of `stories.json`. A story moves back only behind the ones in its
+  `dependsOn`, and a story another session holds is skipped. Nothing else reorders them: the
+  architect is given the order and plans in it, and `/gemba status` and the pane number the
+  stories in it. To change the order, change the file or a story's `dependsOn`. When no story is
+  ready, the feature waits and `/gemba next` says who holds what.
+- **PR** is the one stage a person starts, with `/gemba next`, once every story is done and the
+  working tree is committed. It pushes the feature branch and opens the pull request with
+  `gh pr create`. The description lists the stories that passed review and test, and separately
+  every story accepted with `--override` or with a stage marked done by hand.
 - A stage whose agent has not answered within `stageTimeoutMinutes` is marked failed.
 
-While a gate is pending, the model's `git push` (also `git -C … push`), `gh pr create` and
-`gh pr merge` are denied, so the flow can't be skipped by accident. This is a guard against
-mistakes, not a security boundary.
+### When an agent leaves the verdict line out
+
+An agent that hands back its report without a readable `GEMBA_RESULT` line has done the work, so
+the stage is not failed for it:
+
+- The line is read wherever it sits on its line: in backticks, in bold, in a list item.
+- The report is saved, and a few seconds later the agent is asked once for the line alone. An
+  agent that is still waiting on its own background work is left to finish instead.
+- If the line still does not come within five minutes, an implement run goes on to review, which
+  checks the work whatever the implementer says of it. A plan, a review or a test is never read
+  as passed: the stage fails with its report kept, and `/gemba next --retry` reruns it.
+- With `implementMode` set to `main`, a line that cannot be read is asked for again in the
+  conversation. An answer with no line at all is ordinary conversation; `/gemba done` ends the
+  stage by hand.
+
+While a failed story waits at its gate, the model's `git push` (also `git -C … push`),
+`gh pr create` and `gh pr merge` are denied, so the story can't be shipped by accident. This is
+a guard against mistakes, not a security boundary.
+
+A feature that an earlier version left waiting at a definition, plan or passed-story gate is
+cleared with `/gemba approve`, once; the flow then goes on by itself.
 
 ## Team sync
 
@@ -98,7 +124,6 @@ clear a gate, so keep the repository's write access to the people who may approv
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `perStoryGate` | `true` | Stop for approval after every story; off, only before the PR |
 | `githubSync` | `true` | Keep the feature's GitHub Issue up to date |
 | `syncMinutes` | `2` | How often the team's Issues are pulled |
 | `stageTimeoutMinutes` | `120` | When an agent that has not answered is marked failed |
@@ -110,8 +135,8 @@ clear a gate, so keep the repository's write access to the people who may approv
 `agents` gives every layer a fresh context, at the price of a cold start per layer and of
 passing everything through reports. `main` keeps the plan, the earlier layers and your
 corrections in one context, and runs on the session's model instead of the agents' pinned one.
-On a feature with many stories, start a fresh session at a story gate when the conversation gets
-long: `/gemba start <slug>` resumes from the files and the Issue. Compare the two modes on the
+On a feature with many stories, start a fresh session between two stories when the conversation
+gets long: `/gemba start <slug>` resumes from the files and the Issue. Compare the two modes on the
 same stories before changing the team default.
 
 ## Developing

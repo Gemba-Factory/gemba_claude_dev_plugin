@@ -9,11 +9,11 @@ import { MAX_RETRIES, newFeature, transition } from '../hooks/lib/machine'
 import type { MachineEvent } from '../hooks/lib/machine'
 import { redact } from '../hooks/lib/prompts'
 import { safeFeaturesDir } from '../hooks/lib/state'
-import { DIR, ROOT, STORIES, gembaCommand, tokenOf, verdict, world } from './world'
+import { DIR, ROOT, STORIES, failFirstStory, gembaCommand, tokenOf, verdict, world } from './world'
 import type { Run, World } from './world'
 
 const NOW = '2026-11-06T09:00:00.000Z'
-const GATED = { perStoryGate: true, now: NOW }
+const OPTIONS = { now: NOW }
 const started: MachineEvent = { type: 'started', agentId: 'a1' }
 const ok: MachineEvent = { type: 'stageDone', result: { ok: true, summary: 'ok' } }
 const fail: MachineEvent = { type: 'stageDone', result: { ok: false, summary: 'missing test' } }
@@ -22,9 +22,9 @@ function story(id: string, extra: Partial<Story> = {}): Story {
   return { id, title: id, priority: 'Must', dependsOn: [], layers: ['backend'], acceptance: [], status: 'todo', holder: null, ...extra }
 }
 
-function run(state: FeatureState, events: MachineEvent[], options = GATED): FeatureState {
+function run(state: FeatureState, events: MachineEvent[]): FeatureState {
   return events.reduce((s, e) => {
-    const t = transition(s, e, options)
+    const t = transition(s, e, OPTIONS)
     if (t.error !== undefined) throw new Error(`${e.type}: ${t.error}`)
 
     return t.state
@@ -34,22 +34,29 @@ function run(state: FeatureState, events: MachineEvent[], options = GATED): Feat
 function planned(stories: Story[]): FeatureState {
   return run({ ...newFeature('demo', '/r', '/r/d', NOW), self: 'me' }, [
     { type: 'defined', prefix: 'DEMO', title: 'Demo', stories },
-    { type: 'approve' },
     started,
     ok,
-    { type: 'approve' },
   ])
+}
+
+/** The one gate left: DEMO-01 failed its review on every attempt. */
+function failedGate(): FeatureState {
+  let state = run(planned([story('DEMO-01')]), [started, ok])
+  for (let i = 0; i <= MAX_RETRIES; i++) state = run(state, i < MAX_RETRIES ? [started, fail, started, ok] : [started, fail])
+
+  return state
 }
 
 describe('state machine', () => {
   test('1: the PR stage waits while a story is held elsewhere or depends on one', () => {
     const state = planned([story('DEMO-01', { holder: 'sara' }), story('DEMO-02', { dependsOn: ['DEMO-01'] }), story('DEMO-03')])
     expect(state.currentStory).toBe('DEMO-03')
-    const gate = run(state, [started, ok, started, ok, started, ok])
-    const after = run(gate, [{ type: 'approve' }])
+    const last = transition(run(state, [started, ok, started, ok, started]), ok, OPTIONS)
+    const after = last.state
     expect(after.stage).toBe('implement')
     expect(after.currentStory).toBe(null)
-    const pick = transition(after, { type: 'pickStory' }, GATED)
+    expect(last.autoContinue).toBe(false)
+    const pick = transition(after, { type: 'pickStory' }, OPTIONS)
     expect(pick.error).toContain('DEMO-01 is held by sara')
     expect(pick.error).toContain('DEMO-02 waits on DEMO-01')
     const released = { ...after, stories: after.stories.map(s => ({ ...s, holder: null })) }
@@ -59,27 +66,26 @@ describe('state machine', () => {
   test('9: a passed retry clears the old findings before the next story', () => {
     let state = run(planned([story('DEMO-01'), story('DEMO-02')]), [started, ok, started, fail])
     expect(state.rejectReason).toBe('missing test')
-    state = run(state, [started, ok, started, ok, started, ok, { type: 'approve' }])
+    state = run(state, [started, ok, started, ok, started, ok])
     expect(state.currentStory).toBe('DEMO-02')
     expect(state.rejectReason).toBe(null)
   })
 
   test('10: a story that failed every retry is approved only with an override, and is not marked done otherwise', () => {
-    let state = run(planned([story('DEMO-01')]), [started, ok])
-    for (let i = 0; i <= MAX_RETRIES; i++) state = run(state, i < MAX_RETRIES ? [started, fail, started, ok] : [started, fail])
+    const state = failedGate()
     expect(state.gateReason).toBe('failed')
-    expect(transition(state, { type: 'approve' }, GATED).error).toContain('--override')
+    expect(state.stories[0]?.status).not.toBe('done')
+    expect(transition(state, { type: 'approve' }, OPTIONS).error).toContain('--override')
     expect(run(state, [{ type: 'approve', override: true }]).stage).toBe('pr')
   })
 
   test('13: a stage cannot be failed by hand while a gate is pending', () => {
-    const state = run(newFeature('demo', '/r', '/r/d', NOW), [{ type: 'defined', prefix: 'D', title: 'D', stories: [story('DEMO-01')] }])
-    expect(transition(state, { type: 'stageFailed', reason: 'x' }, GATED).error).toContain("gate 'definition'")
+    expect(transition(failedGate(), { type: 'stageFailed', reason: 'x' }, OPTIONS).error).toContain("gate 'story'")
   })
 
   test('every transition bumps the revision', () => {
     const fresh = newFeature('demo', '/r', '/r/d', NOW)
-    expect(run(fresh, [{ type: 'defined', prefix: 'D', title: 'D', stories: [story('DEMO-01')] }, { type: 'approve' }]).rev).toBe(2)
+    expect(run(fresh, [{ type: 'defined', prefix: 'D', title: 'D', stories: [story('DEMO-01')] }, started]).rev).toBe(2)
   })
 })
 
@@ -178,8 +184,9 @@ test('3: when the Issue moved, a command is not applied, the Issue state is load
   expect(await gemba($, 'approve')).toContain('was updated by sara')
   expect(await gemba($, 'status')).toContain("gate 'plan'")
   expect(gh.comments).toHaveLength(0)
-  expect(await gemba($, 'approve')).toContain('stage implement')
-  expect(gh.comments.at(-1)).toContain('Approved by khalil')
+  // A plan gate another developer's earlier version left on the Issue is still cleared, and the flow goes on.
+  expect(await gemba($, 'approve')).toContain('gemba-dotnet:backend-dev')
+  expect(gh.comments.some(c => c.includes('Approved by khalil'))).toBe(true)
 })
 
 async function defined($: Engine, w: World): Promise<void> {
@@ -193,25 +200,24 @@ async function defined($: Engine, w: World): Promise<void> {
 
 const LOCAL = { options: { githubSync: false } }
 
-test('5: after a rejected definition, the gate reopens only once stories.json is rewritten', LOCAL, async ($, on) => {
+test('5: the plan starts only once stories.json is written, however many turns the definition takes', LOCAL, async ($, on) => {
   const w = world(on)
-  await defined($, w)
-  await gemba($, 'reject split DEMO-01')
+  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  await gemba($, 'start demo')
   await gemba($, 'next')
   await w.clock.advance(100)
   await $.turn.complete({ answer: 'Which roles?', durationMs: 1, isAborted: false, turnId: 'main-2', reason: 'answer' })
   expect(await gemba($, 'status')).toContain('stage define, running')
+  expect(w.spawns).toHaveLength(0)
 
-  w.files.set(`${DIR}/stories.json`, JSON.stringify({ ...STORIES, stories: [...STORIES.stories, { ...STORIES.stories[1], id: 'DEMO-03' }] }))
+  w.files.set(`${DIR}/stories.json`, JSON.stringify(STORIES))
   await $.turn.complete({ answer: 'Done.', durationMs: 1, isAborted: false, turnId: 'main-3', reason: 'answer' })
-  expect(await gemba($, 'status')).toContain("gate 'definition'")
+  expect(w.spawns[0]?.subagentType).toBe('gemba-core:architect')
 })
 
 test('6 and 7: a stage with no answer fails after the timeout, and --retry does not double-start a recent run', LOCAL, async ($, on) => {
   const w = world(on)
   await defined($, w)
-  await gemba($, 'approve')
-  await gemba($, 'next')
   expect(await gemba($, 'next --retry')).toContain('--force')
   expect(w.spawns).toHaveLength(1)
 
@@ -224,8 +230,6 @@ test('6 and 7: a stage with no answer fails after the timeout, and --retry does 
 test('8: an answer is taken only when its verdict line carries the run token', LOCAL, async ($, on) => {
   const w = world(on)
   await defined($, w)
-  await gemba($, 'approve')
-  await gemba($, 'next')
   await $.turn.complete({ answer: `I saw ${tokenOf(w, 0)} somewhere.\nGEMBA_RESULT: {"run":"other","stage":"architect","ok":true,"summary":"x"}`, agentId: 'stranger', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' })
   expect(await gemba($, 'status')).toContain('running')
   await $.turn.complete({ answer: verdict('review', true, tokenOf(w, 0)), agentId: 'agent-1', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
@@ -235,9 +239,10 @@ test('8: an answer is taken only when its verdict line carries the run token', L
 test('17: the push guard also catches git -C and gh pr merge', LOCAL, async ($, on) => {
   const w = world(on)
   await defined($, w)
+  await failFirstStory($, w)
   for (const command of ['git -C /repo push', 'git -c core.x=y push origin', 'gh pr merge 7']) {
     const result = (await $.tool.call({ tool: 'Bash', command })) as { deny?: string }
-    expect(result.deny).toContain("gate 'definition'")
+    expect(result.deny).toContain("gate 'story'")
   }
 })
 

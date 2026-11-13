@@ -20,7 +20,6 @@ export const MAX_RETRIES = 2
 export type StageResult = {
   ok: boolean
   summary: string
-  order?: string[]
   run?: string
   stage?: string
   /** A failed review or test: the layers to redo. Absent or empty redoes them all. */
@@ -36,7 +35,7 @@ export type MachineEvent =
   | { type: 'reject'; reason: string }
   | { type: 'pickStory' }
 
-export type MachineOptions = { perStoryGate: boolean; now: string }
+export type MachineOptions = { now: string }
 
 export type Transition = { state: FeatureState; error?: string; autoContinue: boolean }
 
@@ -57,7 +56,6 @@ export function newFeature(slug: string, root: string, dir: string, now: string)
     currentStory: null,
     layerIdx: 0,
     attempts: 0,
-    order: [],
     stories: [],
     lastVerdict: null,
     rejectReason: null,
@@ -87,11 +85,11 @@ export function transition(state: FeatureState, event: MachineEvent, options: Ma
     case 'started':
       return onStarted(state, event, options.now, stamp, refuse)
     case 'stageDone':
-      return onStageDone(state, event.result, event.manual === true, options, stamp, refuse)
+      return onStageDone(state, event.result, event.manual === true, options.now, stamp, refuse)
     case 'stageFailed':
       return onStageFailed(state, event.reason, stamp, refuse)
     case 'approve':
-      return onApprove(state, event.override === true, event.note ?? '', options, stamp, refuse)
+      return onApprove(state, event.override === true, event.note ?? '', options.now, stamp, refuse)
     case 'reject':
       return onReject(state, event.reason, stamp, refuse)
     case 'pickStory':
@@ -111,17 +109,10 @@ function onDefined(
   if (state.stage !== 'define') return refuse(`the feature is past definition (${state.stage})`)
   if (event.stories.length === 0) return refuse('stories.json has no stories')
 
-  return stamp({
-    ...state,
-    prefix: event.prefix,
-    title: event.title,
-    stories: event.stories,
-    gate: 'definition',
-    gateReason: null,
-    status: 'idle',
-    running: null,
-    failure: null,
-  })
+  // The decisions were taken while the stories were written: planning follows without a gate.
+  const defined: FeatureState = { ...state, prefix: event.prefix, title: event.title, stories: event.stories, stage: 'architect' }
+
+  return stamp({ ...defined, gate: null, gateReason: null, status: 'idle', running: null, failure: null, ...NO_FEEDBACK }, true)
 }
 
 function onStarted(
@@ -146,6 +137,7 @@ function onStarted(
     startedAt: now,
     baseline: event.baseline ?? null,
     inMain: event.inMain === true,
+    askedAt: null,
   }
 
   return stamp({ ...state, stories, status: 'running', failure: null, running })
@@ -158,26 +150,19 @@ function onStageFailed(state: FeatureState, reason: string, stamp: Stamp, refuse
   return stamp({ ...state, status: 'failed', failure: reason, running: null })
 }
 
-function onStageDone(
-  state: FeatureState,
-  result: StageResult,
-  manual: boolean,
-  options: MachineOptions,
-  stamp: Stamp,
-  refuse: Refuse,
-): Transition {
+function onStageDone(state: FeatureState, result: StageResult, manual: boolean, now: string, stamp: Stamp, refuse: Refuse): Transition {
   if (state.gate !== null) return refuse(`gate '${state.gate}' is pending`)
   const verdict: Verdict = {
     stage: state.stage,
     ok: result.ok,
     summary: result.summary,
     storyId: isStoryStage(state.stage) ? state.currentStory : null,
-    at: options.now,
+    at: now,
   }
   // A review or test marked done by hand passed no check the flow saw: the pull request says so.
   const unchecked = manual && result.ok && (state.stage === 'review' || state.stage === 'test') && state.currentStory !== null
   const exceptions = unchecked
-    ? [...state.exceptions, exception(state, state.currentStory as string, 'manual', result.summary, options.now)]
+    ? [...state.exceptions, exception(state, state.currentStory as string, 'manual', result.summary, now)]
     : state.exceptions
   const base: FeatureState = { ...state, status: 'idle', running: null, lastVerdict: verdict, exceptions }
   const failed = (): Transition => stamp({ ...base, status: 'failed', failure: result.summary })
@@ -186,12 +171,12 @@ function onStageDone(
     case 'define':
       return refuse('definition finishes when stories.json is written')
     case 'architect':
-      return result.ok ? stamp({ ...base, gate: 'plan', gateReason: null, order: result.order ?? state.order }) : failed()
+      return result.ok ? advance({ ...base, attempts: 0 }, stamp) : failed()
     case 'implement':
       return state.currentStory === null ? refuse(waitingReason(state)) : afterImplement(base, result, state.running?.inMain === true, stamp)
     case 'review':
     case 'test':
-      return afterCheck(base, result, options, stamp)
+      return afterCheck(base, result, stamp)
     case 'pr':
       return result.ok ? stamp({ ...base, stage: 'done' }) : failed()
     case 'done':
@@ -208,15 +193,13 @@ function afterImplement(base: FeatureState, result: StageResult, inMain: boolean
   return stamp({ ...base, stage: 'review', layerIdx: 0 }, true)
 }
 
-function afterCheck(base: FeatureState, result: StageResult, options: MachineOptions, stamp: Stamp): Transition {
+function afterCheck(base: FeatureState, result: StageResult, stamp: Stamp): Transition {
   const storyId = base.currentStory
   if (result.ok && base.stage === 'review') return stamp({ ...base, stage: 'test', ...NO_FEEDBACK }, true)
   if (result.ok) {
     const stories = storyId ? setStatus(base.stories, storyId, 'done') : base.stories
-    const done: FeatureState = { ...base, stories, attempts: 0, ...NO_FEEDBACK }
-    if (options.perStoryGate || nextStory(done) === null) return stamp({ ...done, gate: 'story', gateReason: 'passed' })
 
-    return stamp(advanceStory(done), true)
+    return advance({ ...base, stories, attempts: 0 }, stamp)
   }
   if (base.attempts < MAX_RETRIES) {
     const kind = base.stage === 'review' ? 'reviews' : 'tests'
@@ -236,22 +219,19 @@ function afterCheck(base: FeatureState, result: StageResult, options: MachineOpt
   return stamp({ ...base, gate: 'story', gateReason: 'failed' })
 }
 
-function onApprove(
-  state: FeatureState,
-  override: boolean,
-  note: string,
-  options: MachineOptions,
-  stamp: Stamp,
-  refuse: Refuse,
-): Transition {
+/**
+ * Clears a gate. Only a story that failed its checks after every retry opens one now; the
+ * definition, plan and passed-story gates are still cleared for a state an earlier version left.
+ */
+function onApprove(state: FeatureState, override: boolean, note: string, now: string, stamp: Stamp, refuse: Refuse): Transition {
   const cleared: FeatureState = { ...state, gate: null, gateReason: null, ...NO_FEEDBACK, failure: null }
   switch (state.gate) {
     case null:
       return refuse('no gate is pending')
     case 'definition':
-      return stamp({ ...cleared, stage: 'architect' })
+      return stamp({ ...cleared, stage: 'architect' }, true)
     case 'plan':
-      return stamp(advanceStory({ ...cleared, attempts: 0 }))
+      return advance({ ...cleared, attempts: 0 }, stamp)
     case 'story': {
       if (state.gateReason === 'failed' && !override) {
         return refuse(
@@ -262,10 +242,10 @@ function onApprove(
       const stories = state.currentStory ? setStatus(state.stories, state.currentStory, 'done') : state.stories
       const overridden = state.gateReason === 'failed' && state.currentStory !== null
       const exceptions = overridden
-        ? [...state.exceptions, exception(state, state.currentStory as string, 'override', note, options.now)]
+        ? [...state.exceptions, exception(state, state.currentStory as string, 'override', note, now)]
         : state.exceptions
 
-      return stamp(advanceStory({ ...cleared, stories, exceptions, attempts: 0 }), !options.perStoryGate)
+      return advance({ ...cleared, stories, exceptions, attempts: 0 }, stamp)
     }
   }
 }
@@ -299,6 +279,16 @@ function onPickStory(state: FeatureState, stamp: Stamp, refuse: Refuse): Transit
 }
 
 /**
+ * Moves to the next story and starts it. The flow stops by itself in two places: when no story
+ * is ready, and before the pull request, which a person opens with /gemba next.
+ */
+function advance(state: FeatureState, stamp: Stamp): Transition {
+  const next = advanceStory(state)
+
+  return stamp(next, next.stage === 'implement' && next.currentStory !== null)
+}
+
+/**
  * Moves to the next story that is ready. Goes to the PR stage only when every story is done;
  * when stories are left but none is ready, the feature waits in implement with no current story.
  */
@@ -312,13 +302,31 @@ export function advanceStory(state: FeatureState): FeatureState {
 }
 
 /**
- * The first story, in plan order, that is not done or blocked, whose dependencies are all done
- * and that no other session holds.
+ * The order the stories are built in when none is held or blocked: the order of stories.json,
+ * a story moving back only behind the ones it depends on. Shown to the architect and the person.
+ */
+export function runOrder(stories: readonly Story[]): Story[] {
+  const placed: Story[] = []
+  const ids = new Set<string>()
+  let left = [...stories]
+  while (left.length > 0) {
+    // A dependency cycle leaves no story ready: the rest keeps its file order.
+    const next = left.find(s => s.dependsOn.every(dep => ids.has(dep))) ?? (left[0] as Story)
+    placed.push(next)
+    ids.add(next.id)
+    left = left.filter(s => s !== next)
+  }
+
+  return placed
+}
+
+/**
+ * The first story, in the order of stories.json, that is not done or blocked, whose dependencies
+ * are all done and that no other session holds. Nothing else reorders the stories.
  */
 export function nextStory(state: FeatureState): Story | null {
   const done = new Set(state.stories.filter(s => s.status === 'done').map(s => s.id))
-  const ranked = [...state.stories].sort((a, b) => rank(state.order, a.id) - rank(state.order, b.id))
-  const ready = ranked.find(
+  const ready = state.stories.find(
     s => !done.has(s.id) && s.status !== 'blocked' && isFree(state, s) && s.dependsOn.every(dep => done.has(dep)),
   )
 
@@ -347,12 +355,6 @@ export function waitingReason(state: FeatureState): string {
 
 function isFree(state: FeatureState, story: Story): boolean {
   return story.holder === null || story.holder === state.self
-}
-
-function rank(order: readonly string[], id: string): number {
-  const at = order.indexOf(id)
-
-  return at === -1 ? order.length : at
 }
 
 const NO_FEEDBACK = { rejectReason: null, failedReport: null, redoLayers: null } as const
