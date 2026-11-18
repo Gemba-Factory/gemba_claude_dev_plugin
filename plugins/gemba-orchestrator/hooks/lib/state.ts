@@ -8,6 +8,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { FeatureState, SessionEntry, TeamFeature } from '../../types'
+import { PANEL_ROUNDS } from './machine'
 
 export const PLUGIN = 'gemba-orchestrator'
 export const PANE = 'gemba'
@@ -37,6 +38,8 @@ export type Settings = {
   finalReview: boolean
   /** The least number of reviewers on that panel. */
   finalReviewers: number
+  /** The rounds of the final review, each after a fixing run, before the flow stops at the panel gate. */
+  finalReviewMaxRounds: number
   githubSync: boolean
   syncMinutes: number
   stageTimeoutMinutes: number
@@ -51,6 +54,7 @@ export function settingsFrom(options: Readonly<Record<string, unknown>>): Settin
   return {
     finalReview: options.finalReview !== false,
     finalReviewers: atLeast(options.finalReviewers, 1, 10),
+    finalReviewMaxRounds: Math.floor(atLeast(options.finalReviewMaxRounds, 1, PANEL_ROUNDS)),
     githubSync: options.githubSync !== false,
     syncMinutes: atLeast(options.syncMinutes, 1, 2),
     stageTimeoutMinutes: atLeast(options.stageTimeoutMinutes, 5, 120),

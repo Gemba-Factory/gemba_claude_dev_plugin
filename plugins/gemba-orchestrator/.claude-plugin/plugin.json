@@ -1,6 +1,6 @@
 {
   "name": "gemba-orchestrator",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A /gemba command, pane and hooks that drive a feature through define, architect, implement, review, test and PR with the Gemba agents, story by story in the order they were written, and GitHub Issue status",
   "author": {
     "name": "Gemba Factory"
@@ -19,6 +19,12 @@
       "title": "Reviewers on the panel",
       "description": "The least number of reviewers on that panel. A feature that touches more layers gets more.",
       "default": 10
+    },
+    "finalReviewMaxRounds": {
+      "type": "number",
+      "title": "Rounds of the final review",
+      "description": "How many rounds the panel runs, each after a subagent fixed what the last one found, before the flow stops at the panel gate. Every round runs the whole panel.",
+      "default": 5
     },
     "githubSync": {
       "type": "boolean",

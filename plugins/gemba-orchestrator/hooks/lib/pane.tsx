@@ -225,7 +225,7 @@ function gateHint(feature: FeatureState): string {
   if (feature.gate === 'definition') return 'Read feature.md and stories.json, then approve to plan the architecture.'
   if (feature.gate === 'plan') return 'Read plan.md, then approve to start implementing the stories.'
   if (feature.gate === 'panel') {
-    return `The final review still has blocking findings after every round (${feature.panel?.summary ?? 'see the report'}). Reject it with a reason for another round of fixes, or accept the feature with them listed in the pull request.`
+    return `The final review still has blocking findings that its fixes did not resolve (${feature.panel?.summary ?? 'see the report'}). Reject it with a reason for another round of fixes, or accept the feature with them listed in the pull request.`
   }
   const story = feature.currentStory ?? 'The story'
 

@@ -14,7 +14,7 @@ export const meta = {
 //   base    the branch the feature is compared with (default: main)
 //   layers  the layers the feature touches, from "backend", "web", "mobile" (default: all three)
 //   min     the least number of reviewers (default: 10)
-//   only    lens keys to run, for a round after fixes; the regression lens is added
+//   only    lens keys to run, to rerun a subset by hand (the orchestrator always runs every lens); the regression lens is added
 //   out     where the result is written (default: <dir>/reviews/final/result.json)
 const input = args && typeof args === 'object' ? args : {}
 const DIR = String(input.dir || '').replace(/[\\/]+$/, '')

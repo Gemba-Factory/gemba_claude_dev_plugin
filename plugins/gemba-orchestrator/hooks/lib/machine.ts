@@ -31,8 +31,6 @@ export type StageResult = {
   stage?: string
   /** A failed review or test: the layers to redo. Absent or empty redoes them all. */
   layers?: Layer[]
-  /** A final review with findings left: the lenses that raised them, to run again after the fixes. */
-  rerun?: string[]
 }
 
 export type MachineEvent =
@@ -45,8 +43,14 @@ export type MachineEvent =
   | { type: 'reject'; reason: string }
   | { type: 'pickStory' }
 
-/** `finalReview`: whether the panel of reviewers reads the whole feature before the pull request. */
-export type MachineOptions = { now: string; finalReview: boolean }
+/** The rounds of the final review a feature runs before it stops at the panel gate, unless set otherwise. */
+export const PANEL_ROUNDS = 5
+
+/**
+ * `finalReview`: whether the panel of reviewers reads the whole feature before the pull request.
+ * `panelRounds`: how many rounds of it run, each after a fixing run, before the panel gate opens.
+ */
+export type MachineOptions = { now: string; finalReview: boolean; panelRounds?: number }
 
 export type Transition = { state: FeatureState; error?: string; autoContinue: boolean }
 
@@ -202,7 +206,7 @@ function onStageDone(state: FeatureState, event: Extract<MachineEvent, { type: '
     case 'test':
       return afterCheck(base, result, tree, options, stamp)
     case 'panel':
-      return afterPanel(base, result, stamp)
+      return afterPanel(base, result, tree, options, stamp)
     case 'pr':
       return result.ok ? stamp({ ...base, stage: 'done' }) : failed()
     case 'done':
@@ -261,20 +265,23 @@ function retryOf(base: FeatureState, result: StageResult, tree: string | null): 
 }
 
 /**
- * The final review. A round with nothing left to fix leads to the pull request. One with
- * findings is followed by a fixing run and another round, up to MAX_RETRIES times; after that
- * the flow stops at the panel gate.
+ * The final review loops until no blocking finding stands: a round with findings is followed by
+ * a fixing run, and the fixes by another round of the whole panel, since a fix can break what an
+ * earlier round passed. It stops at the panel gate when the fixing run changed no file (the
+ * panel would read the same code again) or after `panelRounds` rounds.
  */
-function afterPanel(base: FeatureState, result: StageResult, stamp: Stamp): Transition {
+function afterPanel(base: FeatureState, result: StageResult, tree: string | null, options: MachineOptions, stamp: Stamp): Transition {
   const panel = panelOf(base)
   if (panel.phase === 'fix') {
     if (!result.ok) return stamp({ ...base, status: 'failed', failure: result.summary })
+    const isUnchanged = panel.tree !== null && panel.tree === tree
+    if (isUnchanged) return stamp({ ...base, gate: 'panel', gateReason: 'failed' })
 
-    return stamp({ ...base, panel: { ...panel, phase: 'review', round: panel.round + 1 }, ...NO_FEEDBACK }, true)
+    return stamp({ ...base, panel: { ...panel, phase: 'review', round: panel.round + 1, tree: null }, ...NO_FEEDBACK }, true)
   }
-  const reviewed: PanelState = { ...panel, summary: result.summary, rerun: result.rerun ?? [] }
+  const reviewed: PanelState = { ...panel, summary: result.summary, tree }
   if (result.ok) return stamp({ ...base, stage: 'pr', panel: reviewed, ...NO_FEEDBACK })
-  if (panel.round > MAX_RETRIES) return stamp({ ...base, panel: reviewed, gate: 'panel', gateReason: 'failed' })
+  if (panel.round >= (options.panelRounds ?? PANEL_ROUNDS)) return stamp({ ...base, panel: reviewed, gate: 'panel', gateReason: 'failed' })
   const feedback = { rejectReason: result.summary, failedReport: paths(base.dir).panelReport(panel.round), redoLayers: null }
 
   return stamp({ ...base, panel: { ...reviewed, phase: 'fix' }, ...feedback }, true)
@@ -282,7 +289,7 @@ function afterPanel(base: FeatureState, result: StageResult, stamp: Stamp): Tran
 
 /** The final review as it stands, or its first round when it has not started. */
 export function panelOf(state: FeatureState): PanelState {
-  return state.panel ?? { round: 1, phase: 'review', rerun: [], summary: null }
+  return state.panel ?? { round: 1, phase: 'review', tree: null, summary: null }
 }
 
 /** What a stage marked done by hand left unchecked: a story's review or test, or the final review. */
@@ -294,7 +301,7 @@ function uncheckedSubject(state: FeatureState): string | null {
 
 /**
  * Clears a gate. Two things open one now: a story that failed its checks after every retry, and
- * a final review with findings left after every round. The definition, plan and passed-story
+ * a final review with findings its fixing runs did not resolve. The definition, plan and passed-story
  * gates are still cleared for a state an earlier version left.
  */
 function onApprove(state: FeatureState, override: boolean, note: string, options: MachineOptions, stamp: Stamp, refuse: Refuse): Transition {

@@ -44,7 +44,8 @@ export async function startStage($: EngineInterface, ctx: Ctx): Promise<string> 
     case 'define':
       return startDefine($, ctx, feature)
     case 'panel':
-      return startPanel($, ctx, feature)
+      // A round runs the workflow in this conversation; the fixes after it go to a subagent.
+      return panelOf(feature).phase === 'fix' ? startAgent($, ctx, feature) : startPanel($, ctx, feature)
     case 'pr':
       return startPr($, ctx, feature)
     case 'done':
@@ -75,6 +76,11 @@ async function startDefine($: EngineInterface, ctx: Ctx, feature: FeatureState):
 function jobFor(feature: FeatureState, token: string): AgentJob | string {
   if (feature.stage === 'architect') {
     return { subagentType: prompts.STAGE_AGENTS.architect as string, prompt: prompts.architectPrompt(feature, token), description: `plan ${feature.slug}` }
+  }
+  if (feature.stage === 'panel') {
+    const panel = panelOf(feature)
+
+    return { subagentType: prompts.PANEL_FIX_AGENT, prompt: prompts.panelFixPrompt(feature, panel, token), description: `fix final review ${panel.round} of ${feature.slug}` }
   }
   const story = findStory(feature, feature.currentStory)
   if (story === undefined) return `no current story for stage ${feature.stage}`
@@ -264,14 +270,18 @@ export async function settle($: EngineInterface, ctx: Ctx, feature: FeatureState
 }
 
 /**
- * The working tree's fingerprint at the two moments that are compared: when a review or a test
- * fails, and when the implementers of the retry that follows are done. Null at any other moment.
+ * The working tree's fingerprint at the moments that are compared: when a review or a test fails,
+ * and when the implementers of the retry that follows are done; when a round of the final review
+ * leaves findings (taken in review.ts), and when the fixing run that follows is done. Null at any
+ * other moment.
  */
 async function measuredTree($: EngineInterface, feature: FeatureState, ok: boolean): Promise<string | null> {
   const isFailedCheck = (feature.stage === 'review' || feature.stage === 'test') && !ok
   const isRetryDone = feature.stage === 'implement' && ok && feature.failedCheck !== null && feature.failedCheck.tree !== null
+  const panel = feature.panel
+  const isFixDone = feature.stage === 'panel' && ok && panel !== null && panel.phase === 'fix' && panel.tree !== null
 
-  return isFailedCheck || isRetryDone ? treeFingerprint($, feature) : null
+  return isFailedCheck || isRetryDone || isFixDone ? treeFingerprint($, feature) : null
 }
 
 /** An answer with no readable verdict: the first one starts the second ask, the next one ends the wait. */
@@ -454,7 +464,7 @@ async function issueNote($: EngineInterface, feature: FeatureState, ok: boolean)
  */
 async function onMainTurn($: EngineInterface, ctx: Ctx, feature: FeatureState, e: TurnCompleteInput): Promise<void> {
   if (feature.status !== 'running') return
-  if (feature.stage === 'panel') return onPanelTurn($, ctx, feature, e)
+  if (feature.stage === 'panel') return onPanelTurn($, ctx, feature)
   if (feature.stage === 'implement' && feature.running?.inMain) {
     // The conversation may take several turns: only the answer carrying this run's line ends the stage.
     const line = prompts.resultLine(e.answer)

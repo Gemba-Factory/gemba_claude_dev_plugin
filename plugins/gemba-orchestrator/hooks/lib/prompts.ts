@@ -24,6 +24,13 @@ export const STAGE_AGENTS: Partial<Readonly<Record<Stage, string>>> = {
   test: 'gemba-core:test-runner',
 }
 
+/**
+ * Who fixes what a round of the final review found. Findings span every layer and the contracts
+ * between them, so one agent with the whole feature in view takes them all, with the skills of
+ * the files it touches; the main conversation only runs the panel.
+ */
+export const PANEL_FIX_AGENT = 'general-purpose'
+
 // The verdict wherever it sits on its line: agents wrap it in backticks, bold or a list item.
 const RESULT_LINE = /GEMBA_RESULT\W{0,6}(\{.*\})/
 
@@ -252,9 +259,9 @@ function recheckPrompt(feature: FeatureState, story: Story, stage: Check, token:
 export function panelPrompt(feature: FeatureState, panel: PanelState, reviewers: number): string {
   const out = paths(feature.dir).panelResult(panel.round)
   const layers = LAYERS.filter(l => feature.stories.some(s => s.layers.includes(l)))
-  const only = panel.rerun.length > 0 ? { only: panel.rerun } : {}
-  const args = { dir: feature.dir, base: safeRef(feature.baseRef), layers, min: reviewers, out, ...only }
-  const scope = panel.rerun.length > 0 ? 'Only the lenses whose findings stood after the last round run again, with the regression lens.' : `${reviewers} or more independent reviewers each read the whole feature diff through one lens.`
+  // Every round runs every lens, a round after fixes too: a fix can break what an earlier round passed.
+  const args = { dir: feature.dir, base: safeRef(feature.baseRef), layers, min: reviewers, out }
+  const scope = `${reviewers} or more independent reviewers each read the whole feature diff through one lens.`
 
   return [
     `Run round ${panel.round} of the final review of the feature "${feature.title}" (${feature.slug}).`,
@@ -271,20 +278,31 @@ export function panelRewritePrompt(file: string, reason: string): string {
   return `The final review's result file ${file} cannot be read: ${reason}. Write the "result" object the workflow returned to that file again as JSON, unchanged and complete, then say in one sentence that it is written.`
 }
 
-/** The fixing run after a round with findings, in the main conversation, across every layer. */
+/**
+ * The fixing run after a round with findings: a subagent, across every layer. The whole panel
+ * reads the feature again after it, so what it breaks is found in the next round.
+ */
 export function panelFixPrompt(feature: FeatureState, panel: PanelState, token: string): string {
-  const report = paths(feature.dir).panelReport(panel.round)
+  const files = paths(feature.dir)
+  const report = files.panelReport(panel.round)
+  const earlier = panel.round > 1 ? [`Earlier rounds and the fixes made after them are in ${files.panelReport(panel.round - 1)} and ${files.panelFix(panel.round - 1)} (and the files of the rounds before): do not undo a fix made there, and do not reintroduce a finding it closed.`] : []
 
   return [
-    `Round ${panel.round} of the final review of the feature ${feature.slug} left blocking findings. Fix them in this conversation, without an implementation subagent.`,
+    `Round ${panel.round} of the final review of the feature "${feature.title}" (${feature.slug}) left blocking findings. Fix every one of them.`,
+    VERDICT_FIRST,
     `Read ${report} first: its "To fix" section lists each finding with its file and line, the rule or the failure scenario, and a suggested fix.`,
-    `Load the ${IMPLEMENT_SKILL} skill and the stack skills of the files you touch, and follow them. Fix every finding of that section. Leave the warnings and notes, unless one is a one-line change in a file you are already editing.`,
+    ...earlier,
+    diffHint(feature),
+    `Read the plan in ${feature.dir}/plan.md and the stories in ${feature.dir}/stories.json for what the feature must do.`,
+    `Load the ${IMPLEMENT_SKILL} skill and the stack skills of the files you touch (the conventions and language-quality skills of their stack), and follow them. Fix every finding of the "To fix" section. Leave the warnings and notes, unless one is a one-line change in a file you are already editing.`,
+    'Fix the cause, not the symptom the finding names: look for the same mistake elsewhere in the feature and fix it there too. Keep each change to what the finding needs.',
     'When you judge a finding wrong after reading the code, do not change the code for it: say so in your report, with what you read.',
-    'Do not commit; leave the changes in the working tree. Run the checks of each layer you touched.',
+    "Do not commit; leave the changes in the working tree. Build, apply the project's formatter to the files you changed, and run the tests that exercise the code you changed, with the test runner's filter.",
+    'After your fixes the whole panel of reviewers reads the feature again, every lens: a fix that breaks something else is found there.',
     ...feedback(feature),
     '',
-    contract('panel', token, '', 'When the findings are fixed, or you cannot finish, end that answer with exactly one final line, and nothing after it:'),
-    'Before that line, list each finding by its id with what you changed; the orchestrator saves it for the next round.',
+    contract('panel', token, '', 'When the findings are fixed, or you cannot finish, end your answer with exactly one final line, and nothing after it:'),
+    'Before that line, list each finding by its id with what you changed, or why you changed nothing for it; the orchestrator saves it for the next round.',
   ].join('\n')
 }
 

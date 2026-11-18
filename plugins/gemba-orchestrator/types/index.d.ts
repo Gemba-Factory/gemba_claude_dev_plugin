@@ -19,8 +19,12 @@ export type PanelState = {
   round: number
   /** What the stage runs next: the panel of reviewers, or the fixes to what it found. */
   phase: 'review' | 'fix'
-  /** The lenses whose findings stand: the only ones the next round runs. Empty runs them all. */
-  rerun: string[]
+  /**
+   * A fingerprint of the working tree when the last round left blocking findings; null when none
+   * was taken. A fixing run that leaves the tree as it was opens the panel gate: the whole panel
+   * would read the same code again.
+   */
+  tree: string | null
   /** The last round's outcome in one sentence, for the status and the pull request. */
   summary: string | null
 }

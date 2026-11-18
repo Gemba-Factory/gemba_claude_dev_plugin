@@ -121,7 +121,8 @@ function agents(on: On, w: World, options: WorldOptions): void {
     const subagentType = raw.subagentType ?? raw.subagent_type ?? ''
     if (options.denyAgents?.includes(subagentType)) return { deny: `unknown agent type ${subagentType}` }
     w.spawns.push({ subagentType, prompt: raw.prompt })
-    const isImplementer = subagentType.endsWith('-dev')
+    // The implementers, and the agent that fixes what the final review found.
+    const isImplementer = subagentType.endsWith('-dev') || subagentType === 'general-purpose'
     if (isImplementer && !w.isIdle) w.tree += `?? src/change-${w.spawns.length}.txt\0`
 
     return { model: 'sonnet', agentId: `agent-${w.spawns.length}` }

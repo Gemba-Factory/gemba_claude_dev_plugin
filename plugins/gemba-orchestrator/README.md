@@ -5,8 +5,8 @@ test → final review → PR**. It uses the agents the other Gemba plugins ship.
 taken while the stories are written: once `stories.json` exists, the plan, every story in the
 order of that file, and a final review of the whole feature by a panel of reviewers follow on
 their own. The flow stops by itself in three places only: at a story that failed its checks
-after every retry, at a final review with findings left after every round of fixes, and before
-the pull request.
+after every retry, at a final review whose fixes did not resolve its blocking findings, and
+before the pull request.
 
 ## Install
 
@@ -33,7 +33,7 @@ the pull request.
 | Architecture plan | `docs/features/<slug>/plan.md` | how it is built |
 | Implement reports | `docs/features/<slug>/implement/<story>-<layer>-<attempt>.md` | what each layer built, for the next layer and the reviewer |
 | Review and test reports | `docs/features/<slug>/reviews/`, `tests/`, and Issue comments | each attempt's verdict |
-| Final review | `docs/features/<slug>/reviews/final/`: `result-<round>.json` as the workflow wrote it, `report-<round>.md` made from it, `fix-<round>.md` from the fixing run | what the panel found in each round |
+| Final review | `docs/features/<slug>/reviews/final/`: `result-<round>.json` as the workflow wrote it, `report-<round>.md` made from it, `fix-<round>.md` from the fixing agent | what the panel found in each round |
 | Stage, gate, story statuses, holders | one GitHub Issue per feature: `gemba:stage/*` and `gemba:gate/*` labels plus a `gemba-state` block | where it stands |
 | Sessions on this machine | the plugin store, one key per session | who else is working here |
 
@@ -44,7 +44,7 @@ the pull request.
 | `/gemba start <slug>` | Binds the session to a feature: creates or loads `docs/features/<slug>/` and its Issue, then opens the pane. It reads the slug only; anything after it is refused |
 | `/gemba status` | Shows the stage, the stories numbered in the order they run, the branch and the other sessions on this repo |
 | `/gemba next` | Runs the flow from the current stage: the stages after it follow on their own. `--retry` reruns a failed stage, `--retry --force` one that is still running |
-| `/gemba approve --override [note]` | Accepts a story that failed its checks after every retry, or a final review with findings left after every round; the pull request says so |
+| `/gemba approve --override [note]` | Accepts a story that failed its checks after every retry, or a final review with findings its fixes did not resolve; the pull request says so |
 | `/gemba reject <reason>` | Sends it back for another attempt; the next run gets the reason in its prompt |
 | `/gemba done [summary]` / `fail <reason>` | Marks the current stage by hand, for work done outside the flow; a review or test marked done this way is listed in the pull request as not verified |
 | `/gemba story <id> claim\|release` | Holds a story for this session; refused while another session holds it |
@@ -137,20 +137,30 @@ the reader of the pull request will read it.
   to refute it. Only what a verifier confirms, or nobody could check, stands.
 - The workflow writes one result file. The mod reads it, refuses a file that lost an entry on
   its way to disk, writes the report and posts it to the Issue.
-- Nothing left to fix: the PR stage. Findings left: the main conversation fixes them, then
-  another round runs with only the lenses that raised them, plus the integration lens. After two
-  rounds of fixes the flow stops at the panel gate, where `/gemba approve --override` opens the
-  pull request with the findings listed, and `/gemba reject <reason>` fixes once more.
-- A round where fewer reviewers answered than `finalReviewers` asks for fails; it does not pass
-  as a review. So does a round whose result has not been written within `stageTimeoutMinutes`.
+- Nothing left to fix: the PR stage. Findings left: a subagent (`general-purpose`, which loads
+  the implement-story skill and the stack skills of the files it touches) fixes every blocking
+  finding, and is pointed at the earlier rounds' reports and fixes so it does not undo them. The
+  main conversation only runs the panel; it never fixes. The fixing agent has
+  `stageTimeoutMinutes`, and is asked once for its verdict line like any other agent.
+- After the fixes, the whole panel runs again: every lens, not only the ones that raised the
+  findings, since a fix can break what an earlier round passed. This loops until a round leaves
+  no blocking finding.
+- The loop stops at the panel gate in two cases: the fixing agent changed no file (the tree
+  fingerprint taken when the round ended is the same once it is done, so the panel would read the
+  same code again), or `finalReviewMaxRounds` rounds have run. There, `/gemba approve --override`
+  opens the pull request with the findings listed, and `/gemba reject <reason>` fixes once more.
+- A round where fewer reviewers answered than `finalReviewers` asks for fails, a round after
+  fixes too; it does not pass as a review. So does a round whose result has not been written
+  within `stageTimeoutMinutes`.
 - The round, and why a gate is open, travel in the Issue's state, so another session goes on
   from the same place.
 
 The first run of the workflow asks for your approval, like any workflow. Choose "don't ask
 again" for it, or add `Workflow(gemba-core:panel-review)` to the project's allow rules, and the
-flow runs through. A full round reads the whole diff about a dozen times: on a change of a
-thousand lines, count on one to one and a half million tokens. `/gemba-core:panel-review` also
-runs by hand, on any branch, with the feature folder and the base branch as its input.
+flow runs through. A round reads the whole diff about a dozen times: on a change of a thousand
+lines, count on one to one and a half million tokens per round, and a round after fixes is a full
+one. `/gemba-core:panel-review` also runs by hand, on any branch, with the feature folder and the
+base branch as its input.
 
 ### When an agent leaves the verdict line out
 
@@ -197,7 +207,8 @@ clear a gate, so keep the repository's write access to the people who may approv
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `finalReview` | `true` | Have the panel of reviewers read the whole feature before the pull request |
-| `finalReviewers` | `10` | The least number of reviewers on that panel |
+| `finalReviewers` | `10` | The least number of reviewers on that panel, in every round |
+| `finalReviewMaxRounds` | `5` | How many rounds of the final review run, each after a round of fixes, before the flow stops at the panel gate |
 | `githubSync` | `true` | Keep the feature's GitHub Issue up to date |
 | `syncMinutes` | `2` | How often the team's Issues are pulled |
 | `stageTimeoutMinutes` | `120` | When an agent that has not answered is marked failed |

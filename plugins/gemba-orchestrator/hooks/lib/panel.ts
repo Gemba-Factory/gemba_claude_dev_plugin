@@ -79,11 +79,6 @@ export function openFindings(result: PanelResult): PanelFinding[] {
   return result.findings.filter(f => f.severity === 'blocking' && (f.verdict === 'confirmed' || f.verdict === 'unverified'))
 }
 
-/** The lenses to run again once the open findings are fixed. */
-export function lensesToRerun(result: PanelResult): string[] {
-  return [...new Set(openFindings(result).flatMap(f => f.lenses))]
-}
-
 export function reviewersMissing(result: PanelResult): string[] {
   return result.reviewers.filter(r => !r.answered).map(r => r.lens)
 }

@@ -175,9 +175,10 @@ export function parseStateBlock(body: string): RemoteState | null {
 function panelOfRemote(raw: unknown): PanelState | null {
   if (!isRecord(raw) || !Number.isInteger(raw.round) || (raw.round as number) < 1) return null
   if (raw.phase !== 'review' && raw.phase !== 'fix') return null
-  const rerun = Array.isArray(raw.rerun) ? raw.rerun.filter((l): l is string => typeof l === 'string' && l.length <= 64) : []
+  // A fingerprint is a hex digest; anything else is read as none, which takes the tree as changed.
+  const tree = typeof raw.tree === 'string' && /^[0-9a-f]{1,128}$/i.test(raw.tree) ? raw.tree : null
 
-  return { round: raw.round as number, phase: raw.phase, rerun, summary: typeof raw.summary === 'string' ? cell(raw.summary) : null }
+  return { round: raw.round as number, phase: raw.phase, tree, summary: typeof raw.summary === 'string' ? cell(raw.summary) : null }
 }
 
 function exceptionOf(raw: unknown): CheckException[] {
